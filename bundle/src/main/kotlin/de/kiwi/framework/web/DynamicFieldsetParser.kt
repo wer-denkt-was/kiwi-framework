@@ -32,19 +32,45 @@ import org.antlr.v4.runtime.*
  * Fieldset references in relations can use single-value fieldsets as `"<relation>:(!<field>)"` or
  * `"<relation>:!<field>"`.
  *
+ * The [mode] restricts the fields dynamic fieldsets are allowed contain.
+ *
  * For field names grammar, see ``antlr/de/kiwi/framework/grammar/DynamicFieldsetGrammar.g4``.
  *
+ * @see DynamicFieldsetsMode
  * @see DynamicFieldsetGrammarParser
  */
 class DynamicFieldsetParser(
     private val provider: QuerySchemaProvider,
+    private val mode: DynamicFieldsetsMode = DynamicFieldsetsMode.Enabled,
 ) {
     fun <E : Any> parseFieldset(
         fieldsets: FieldsetsAvailable<E>,
         fieldNames: String,
     ): Fieldset<E> {
+        if (mode == DynamicFieldsetsMode.Disabled) throw DynamicFieldsetsDisabled()
         val fieldsetRef = parseFieldsString(fieldNames)
-        return fieldsetRef.resolve(provider, fieldsets)
+        val context = ResolveContext(provider, mode)
+        return fieldsetRef.resolve(context, fieldsets)
+    }
+
+    /** Dynamic fieldsets are disabled by `kiwi.web.dynamic-fieldsets=disabled` */
+    class DynamicFieldsetsDisabled : DomainException(
+        status = Status.BadRequest,
+        code = "dynamic-fieldsets-disabled",
+    ) {
+        override val severity = Auditable.Severity.Disabled // Don't audit log
+    }
+
+    /**
+     * A dynamic fieldset contains a field that isn't included in any declared fieldset of the entity, while dynamic
+     * fieldsets are restricted by `kiwi.web.dynamic-fieldsets=declared-only`
+     */
+    class DynamicFieldNotDeclared(entityType: Class<*>, fieldName: String) : DomainException(
+        status = Status.BadRequest,
+        code = "dynamic-fieldset-field-not-declared",
+        args = mapOf("entityType" to entityType.simpleName, "fieldName" to fieldName),
+    ) {
+        override val severity = Auditable.Severity.Disabled // Don't audit log
     }
 
     class FieldsetParseException(reason: String) : DomainException(
@@ -56,6 +82,38 @@ class DynamicFieldsetParser(
     }
 }
 
+/**
+ * Mode to determine which fields of an [EntitySchema] may be included in a dynamic fieldset expression.
+ */
+enum class DynamicFieldsetsMode {
+    /** Dynamic fieldsets may contain all fields of the entity schemas (the schema is the exposure boundary) */
+    Enabled,
+
+    /** Dynamic fieldsets may only contain fields included in a declared fieldset of the respective entity */
+    DeclaredOnly,
+
+    /** Dynamic fieldsets are rejected, only declared fieldsets can be queried (`_fieldset` parameter) */
+    Disabled,
+}
+
+private class ResolveContext(
+    val provider: QuerySchemaProvider,
+    val mode: DynamicFieldsetsMode,
+) {
+    /** Assert that the field is declared in one of the [fieldsets], if restricted to declared fields */
+    fun assertAccess(fieldsets: FieldsetsAvailable<*>, field: EntitySchemaField<*>) {
+        when (mode) {
+            DynamicFieldsetsMode.Enabled -> Unit
+            DynamicFieldsetsMode.Disabled -> throw DynamicFieldsetParser.DynamicFieldsetsDisabled()
+            DynamicFieldsetsMode.DeclaredOnly -> {
+                if (!fieldsets.declaresField(field.fieldName)) {
+                    throw DynamicFieldsetParser.DynamicFieldNotDeclared(fieldsets.schema.entityClass, field.fieldName)
+                }
+            }
+        }
+    }
+}
+
 private data class FieldAndRefs(
     val fieldName: String,
     val keyFieldset: FieldsetRef,
@@ -63,15 +121,15 @@ private data class FieldAndRefs(
 )
 
 private sealed interface FieldsetRef {
-    fun <E : Any> resolve(provider: QuerySchemaProvider, fieldsets: FieldsetsAvailable<E>): Fieldset<E>
+    fun <E : Any> resolve(context: ResolveContext, fieldsets: FieldsetsAvailable<E>): Fieldset<E>
 
     data object Default : FieldsetRef {
-        override fun <E : Any> resolve(provider: QuerySchemaProvider, fieldsets: FieldsetsAvailable<E>) =
+        override fun <E : Any> resolve(context: ResolveContext, fieldsets: FieldsetsAvailable<E>) =
             fieldsets.default
     }
 
     data class Named(val name: String) : FieldsetRef {
-        override fun <E : Any> resolve(provider: QuerySchemaProvider, fieldsets: FieldsetsAvailable<E>) =
+        override fun <E : Any> resolve(context: ResolveContext, fieldsets: FieldsetsAvailable<E>) =
             fieldsets.require(name)
     }
 
@@ -79,54 +137,67 @@ private sealed interface FieldsetRef {
         private fun isIncluded(name: String): Boolean =
             field.fieldName.equals(name, ignoreCase = true)
 
-        override fun <E : Any> resolve(provider: QuerySchemaProvider, fieldsets: FieldsetsAvailable<E>): Fieldset<E> {
+        override fun <E : Any> resolve(context: ResolveContext, fieldsets: FieldsetsAvailable<E>): Fieldset<E> {
             val column = fieldsets.schema.columns.find { isIncluded(it.fieldName) }
                 ?: throw IllegalArgumentException("Invalid single-column field: ${field.fieldName}")
+
+            context.assertAccess(fieldsets, column)
 
             return column.columnFieldset()
         }
     }
 
     data class Dynamic(val fields: List<FieldAndRefs>) : FieldsetRef {
-        private fun findIncluded(name: String): FieldAndRefs? =
-            fields.find { it.fieldName.equals(name, ignoreCase = true) }
+        private fun findIncluded(name: String): FieldAndRefs? {
+            return fields.find { it.fieldName.equals(name, ignoreCase = true) }
+        }
 
-        override fun <E : Any> resolve(provider: QuerySchemaProvider, fieldsets: FieldsetsAvailable<E>): Fieldset<E> {
+        override fun <E : Any> resolve(context: ResolveContext, fieldsets: FieldsetsAvailable<E>): Fieldset<E> {
+            val provider = context.provider
             fun <R : Any> requireFieldsets(entityType: Class<R>): FieldsetsAvailable<R> {
                 val typeName = entityType.simpleName
                 val schema = requireNotNull(provider.findEntitySchema(entityType)) { "Missing EntitySchema<$typeName>" }
                 return provider.findAvailableFieldsets(entityType) ?: implicitFieldsetsAvailable(schema)
             }
 
+            // Collect fields to be included
             val schema = fieldsets.schema
-
-            val columns = schema.columns.filter { findIncluded(it.fieldName) != null }
-
+            val columns = schema.columns.filter {
+                findIncluded(it.fieldName) != null
+            }
             val toOne = schema.toOneReferences.mapNotNull {
                 @Suppress("UNCHECKED_CAST")
                 findIncluded(it.fieldName)?.let { (_, _, ref) ->
                     val entityType = it.toOne.entityClass
-                    it to ref.resolve(provider, requireFieldsets(entityType))
+                    it to ref.resolve(context, requireFieldsets(entityType))
                 } as Pair<ToOneField<E, Any>, Fieldset<Any>>?
             }
-
             val toMany = schema.toManyReferences.mapNotNull {
                 @Suppress("UNCHECKED_CAST")
                 findIncluded(it.fieldName)?.let { (_, _, ref) ->
                     val entityType = it.toMany.entityClass
-                    it to ref.resolve(provider, requireFieldsets(entityType))
+                    it to ref.resolve(context, requireFieldsets(entityType))
                 } as Pair<ToManyField<E, *, Any, *>, Fieldset<Any>>?
             }
-
             val toManyMap = schema.toManyMapReferences.mapNotNull {
                 @Suppress("UNCHECKED_CAST")
                 findIncluded(it.fieldName)?.let { (_, keyRef, valRef) ->
                     val keyType = it.toManyKeys.entityClass
                     val valType = it.toManyValues.entityClass
-                    val keyFieldset = keyRef.resolve(provider, requireFieldsets(keyType))
-                    val valFieldset = valRef.resolve(provider, requireFieldsets(valType))
+                    val keyFieldset = keyRef.resolve(context, requireFieldsets(keyType))
+                    val valFieldset = valRef.resolve(context, requireFieldsets(valType))
                     it to (keyFieldset to valFieldset)
                 } as Pair<ToManyMapField<E, Any, Any, *, *>, FieldsetPair<Any, Any>>?
+            }
+
+            // Fields included in the dynamic fieldset, restricted to the declared fields if configured
+            sequence<EntitySchemaField<*>> {
+                yieldAll(columns)
+                toOne.forEach { yield(it.first) }
+                toMany.forEach { yield(it.first) }
+                toManyMap.forEach { yield(it.first) }
+            }.forEach { field ->
+                context.assertAccess(fieldsets, field)
             }
 
             return schema.buildFieldset {
@@ -191,19 +262,19 @@ private fun compileFieldAst(field: FieldContext): FieldAndRefs = when (field) {
     is SimpleFieldContext -> FieldAndRefs(
         fieldName = field.name.text,
         keyFieldset = FieldsetRef.Default,
-        valueFieldset = FieldsetRef.Default
+        valueFieldset = FieldsetRef.Default,
     )
 
     is RefFieldContext -> FieldAndRefs(
         fieldName = field.name.text,
         keyFieldset = FieldsetRef.Default,
-        valueFieldset = compileFieldsetRefAst(field.ref)
+        valueFieldset = compileFieldsetRefAst(field.ref),
     )
 
     is KeyValFieldContext -> FieldAndRefs(
         fieldName = field.name.text,
         keyFieldset = compileFieldsetRefAst(field.key),
-        valueFieldset = compileFieldsetRefAst(field.`val`)
+        valueFieldset = compileFieldsetRefAst(field.`val`),
     )
 
     else -> throw AssertionError(field.javaClass.name)

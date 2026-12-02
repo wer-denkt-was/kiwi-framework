@@ -66,7 +66,35 @@ abstract class EntitySchema<E : Any> : AbstractSchema<E, E>() {
 
     open val defaultSort: Sort = Sort.unsorted()
 
+    /**
+     * Hook for attaching [FieldAccessControl] to specific [fields][EntitySchemaField] declared within this
+     * entity schema. Field access control is retrieved from this method and evaluated when accessing values of an
+     * entity through this schema, e.g. using a [Fieldset] or the [QuerySchemaService].
+     * @see FieldAccessControl
+     */
     open fun fieldAccessControl(field: EntitySchemaField<E>): FieldAccessControl<E>? = null
+
+    /**
+     * Query operations clients may apply to a [field] that is restricted by [fieldAccessControl], none by default.
+     *
+     * Filtering and sorting by a field disclose information about its value, even if the value itself is hidden from
+     * the client, see [FieldQueryOperation]. Only allow them if the [fieldAccessControl] of the field doesn't protect
+     * the value itself, e.g. if it only hides it for presentation reasons. Fields without a [fieldAccessControl]
+     * can always be filtered and sorted.
+     * @see FieldQueryOperation
+     */
+    open fun restrictedFieldQueryOperations(field: EntitySchemaField<E>): Set<FieldQueryOperation> = emptySet()
+
+    /**
+     * Whether clients may apply the query [operation] to the [field]: Always if the field is not restricted by a
+     * [fieldAccessControl], otherwise only if the [operation] is allowed by [restrictedFieldQueryOperations]
+     */
+    fun isFieldQueryAllowed(field: EntitySchemaField<E>, operation: FieldQueryOperation): Boolean {
+        val control = fieldAccessControl(field)
+        return control == null ||
+                control === FieldAccessControl.permitAll<E>() ||
+                operation in restrictedFieldQueryOperations(field)
+    }
 
     fun singlePrimaryKey(): ColumnField<E, *, *> = when (primaryKeys.size) {
         1 -> primaryKeys[0]

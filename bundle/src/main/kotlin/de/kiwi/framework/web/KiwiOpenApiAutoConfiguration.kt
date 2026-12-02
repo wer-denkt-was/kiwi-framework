@@ -19,7 +19,6 @@ import de.kiwi.framework.application.generic.GenericHandlerProvider
 import de.kiwi.framework.application.generic.GenericMetadata
 import de.kiwi.framework.application.olap.AnalyticalReportProvider
 import de.kiwi.framework.web.KiwiOpenApiHelper.CommandClassRole
-import tools.jackson.databind.ObjectMapper
 import io.swagger.v3.core.converter.AnnotatedType
 import io.swagger.v3.core.converter.ModelConverter
 import io.swagger.v3.core.converter.ModelConverterContext
@@ -35,11 +34,7 @@ import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springdoc.core.customizers.ParameterCustomizer
 import org.springdoc.core.utils.SpringDocUtils
 import org.springframework.boot.autoconfigure.AutoConfiguration
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
-import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
-import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.boot.autoconfigure.condition.*
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.support.ResourceBundleMessageSource
@@ -48,6 +43,7 @@ import org.springframework.core.annotation.Order
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.util.TypeUtils
+import tools.jackson.databind.ObjectMapper
 import java.lang.reflect.Type
 import java.math.BigDecimal
 import java.util.*
@@ -217,11 +213,12 @@ class KiwiOpenApiAutoConfiguration(
         // POST /<Entity>
         routeHelper.forEachEntityPath(
             entityClassMap = genericHandlerProvider.createClasses,
-            onlyCanonical = true
+            onlyCanonical = true,
         ) { entityClass, path, createClass ->
             val (requestModel, responseModel) = if (createClass.isGenericBodyCommand()) {
                 val entitySchema = querySchemaProvider.findEntitySchema(entityClass)
                 val entitySchemaResponseModel = modelHelper.entitySchemaModel(api, entitySchema)
+
                 @Suppress("UNCHECKED_CAST")
                 val commandRequestModel =
                     modelHelper.genericBodyCommandModel(api, createClass as Class<out GenericBodyCommand<*>>)
@@ -255,11 +252,12 @@ class KiwiOpenApiAutoConfiguration(
         // PATCH /<Entity>/{id}
         routeHelper.forEachEntityPath(
             entityClassMap = genericHandlerProvider.updateClasses,
-            onlyCanonical = true
+            onlyCanonical = true,
         ) { entityClass, path, updateClass ->
             val (requestModel, responseModel) = if (updateClass.isGenericBodyCommand()) {
                 val entitySchema = querySchemaProvider.findEntitySchema(entityClass)
                 val entitySchemaResponseModel = modelHelper.entitySchemaModel(api, entitySchema)
+
                 @Suppress("UNCHECKED_CAST")
                 val commandRequestModel =
                     modelHelper.genericBodyCommandModel(api, updateClass as Class<out GenericBodyCommand<*>>)
@@ -294,7 +292,7 @@ class KiwiOpenApiAutoConfiguration(
         // DELETE /Entity/{id}
         routeHelper.forEachEntityPath(
             entityClassMap = genericHandlerProvider.deleteClasses,
-            onlyCanonical = true
+            onlyCanonical = true,
         ) { entityClass, path, deleteClass ->
             val (_, responseSchema) = if (deleteClass.isGenericCommand()) {
                 val entitySchema = querySchemaProvider.findEntitySchema(entityClass)
@@ -333,7 +331,7 @@ class KiwiOpenApiAutoConfiguration(
 
         routeHelper.forEachEntityPath(
             entityClasses = genericHandlerProvider.queryClasses.keys,
-            onlyCanonical = true
+            onlyCanonical = true,
         ) { entityClass, path ->
             val entitySchema = querySchemaProvider.findEntitySchema(entityClass)
             val entityFieldsets = querySchemaProvider.findAvailableFieldsets(entityClass)
@@ -411,7 +409,7 @@ class KiwiOpenApiAutoConfiguration(
 
         routeHelper.forEachEntityPath(
             entityClasses = entityClasses,
-            onlyCanonical = true
+            onlyCanonical = true,
         ) { entityClass, path ->
             // GET /Entity/_schema
             api.createOperation(method = HttpMethod.GET, path = routeHelper.schemaPath(path)) { op ->
@@ -482,10 +480,13 @@ class KiwiOpenApiAutoConfiguration(
             schema = fieldsetNamesSchema(fieldsets)
             description = message("parameter.fieldset")
         }
-        createQueryParameter(KiwiRouteHelper.FIELDS_PARAM) {
-            required = false
-            schema = StringSchema()
-            description = message("parameter.fields")
+        // Dynamic fieldsets can be disabled, then the parameter is rejected
+        if (props.web.dynamicFieldsets != DynamicFieldsetsMode.Disabled) {
+            createQueryParameter(KiwiRouteHelper.FIELDS_PARAM) {
+                required = false
+                schema = StringSchema()
+                description = message("parameter.fields")
+            }
         }
         createQueryParameter(KiwiRouteHelper.ACCELERATE_PARAM) {
             required = false

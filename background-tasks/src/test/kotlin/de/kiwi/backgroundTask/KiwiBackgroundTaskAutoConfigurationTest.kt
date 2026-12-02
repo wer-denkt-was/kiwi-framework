@@ -130,6 +130,8 @@ class KiwiBackgroundTaskAutoConfigurationTest {
             assertThat(context.startupFailure).rootCause()
                 .isInstanceOf(InvalidConfigurationPropertyValueException::class.java)
                 .hasMessageContaining("kiwi.background-task.queue.provider")
+                .hasMessageContaining("db.background-tasks-master.xml")
+                .hasMessageContaining("kiwi.background-task.enabled=false")
         }
     }
 
@@ -156,6 +158,7 @@ class KiwiBackgroundTaskAutoConfigurationTest {
                 assertThat(context.startupFailure).rootCause()
                     .isInstanceOf(InvalidConfigurationPropertyValueException::class.java)
                     .hasMessageContaining("kiwi.background-task.messaging.provider")
+                    .hasMessageContaining("spring-boot-starter-websocket")
             }
     }
 

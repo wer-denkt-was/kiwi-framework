@@ -984,7 +984,9 @@ println(exampleItemData) // => { "id": "...", "title": "..." }
 
 Clients of the generic entity endpoints can also request dynamic fieldsets using the `_fields` query parameter,
 see [Chapter 6: "Generic Entity Endpoints"](./06-web-mvc-endpoints.md#generic-entity-endpoints) and
-[Chapter 8: "Dynamic Fieldset Syntax"](./08-advanced.md#dynamic-fieldset-syntax).
+[Chapter 8: "Dynamic Fieldset Syntax"](./08-advanced.md#dynamic-fieldset-syntax). These may contain every field of
+the entity schema and its related schemas, so the schema, not the declared fieldsets, defines which data clients can
+read (see [Chapter 6: "Dynamic Fieldsets"](./06-web-mvc-endpoints.md#dynamic-fieldsets)).
 
 ## Entity Validation
 

@@ -33,4 +33,9 @@ internal class OnTaskQueueProviderCondition :
     override val annotationClass = ConditionalOnTaskQueueProvider::class
     override val annotationProperty = ConditionalOnTaskQueueProvider::value
     override val providedBeanClass = BackgroundTaskQueue::class
+    override val setupHint = "The kiwi-background-tasks module is on the classpath and enabled by default. To set it" +
+            " up, configure the queue provider (e.g. `local`), enable workers on instances executing tasks" +
+            " (kiwi.background-task.worker.enabled=true, then also kiwi.background-task.messaging.provider), and" +
+            " include \"classpath:db/changelog/db.background-tasks-master.xml\" in your Liquibase master changelog." +
+            " Otherwise, disable the module with kiwi.background-task.enabled=false."
 }

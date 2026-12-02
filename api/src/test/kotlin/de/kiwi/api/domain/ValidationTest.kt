@@ -3,6 +3,7 @@ package de.kiwi.api.domain
 import jakarta.persistence.Column
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import kotlin.reflect.KProperty
@@ -144,6 +145,13 @@ class ValidationTest {
         nullableString255 = Validation.invalid("too-long"),
         nullableText = Validation.valid(emailVeryLong),
     )
+
+    @Test
+    fun invokeFailureReferencesAssociatedProperty() {
+        // Regression: interface delegation forwarded `invoke` to the delegate, losing the associated property
+        val failure = assertThrows<ValidationFailed> { TestProps::string64.validateColumn()(stringLong) }
+        assertEquals("string64", failure.args["associatedField"])
+    }
 
     private fun assertValidateColumn(
         value: String?,

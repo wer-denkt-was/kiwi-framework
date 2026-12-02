@@ -211,9 +211,19 @@ interface FieldAccessRequirements<E : Any> {
     }
 }
 
+/**
+ * Negation of a [FieldAccessControl].
+ *
+ * Implemented explicitly instead of using interface delegation (`by delegate`): Kotlin delegation also forwards the
+ * interface's default members ([FieldAccessControl.or], [FieldAccessControl.and], [FieldAccessControl.not] and the
+ * one-argument [FieldAccessControl.checkAccess]) to the delegate, which would drop the negation on composition.
+ */
 private class NegateFieldAccessControl<E : Any>(
     private val delegate: FieldAccessControl<E>,
-) : FieldAccessControl<E> by delegate {
+) : FieldAccessControl<E> {
+    override val requirements: Collection<Requirement<E>>
+        get() = delegate.requirements
+
     override fun checkAccess(context: FieldAccessControl.Context<E>, user: UserDescriptor) =
         !(delegate.checkAccess(context, user))
 }

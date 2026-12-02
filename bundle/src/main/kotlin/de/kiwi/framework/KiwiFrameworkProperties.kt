@@ -1,5 +1,6 @@
 package de.kiwi.framework
 
+import de.kiwi.framework.web.DynamicFieldsetsMode
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.http.HttpMethod
 import org.springframework.transaction.annotation.Isolation
@@ -96,6 +97,12 @@ data class KiwiFrameworkProperties(
         val openApi: OpenApiProperties = OpenApiProperties(),
         val globalCors: GlobalCorsProperties = GlobalCorsProperties(),
         val managementSecurity: ManagementSecurityProperties = ManagementSecurityProperties(),
+        /**
+         * Evaluation of dynamic fieldsets (`_fields` parameter) by the generic entity endpoints: `enabled` allows all
+         * fields of the entity schemas, `declared-only` only fields included in a declared fieldset of the respective
+         * entity, `disabled` rejects the parameter
+         */
+        var dynamicFieldsets: DynamicFieldsetsMode = DynamicFieldsetsMode.Enabled,
     ) {
         enum class NamingStrategy { CamelCase, SnakeCase, Lowercase }
 

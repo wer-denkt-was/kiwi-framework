@@ -72,8 +72,9 @@ internal interface TaskExecutionControl {
 /**
  * Execution of a single task by a worker, run by the worker's executor:
  * 1. Start: The task is marked as running as a new attempt of the worker, unless it has been canceled before
- *    (then [BackgroundTaskHandler.onCancel] is invoked), or it is not in a runnable status anymore
- *    (e.g. redelivered, then it is skipped).
+ *    (then [BackgroundTaskHandler.onCancel] is invoked), or it is not pending anymore, then it is skipped: E.g. a
+ *    redelivered launch of a task that is running in another execution (on another worker or node), or a stale launch
+ *    of a task closed already. Only the execution that started the task runs its handler.
  * 2. Handle: [BackgroundTaskHandler.handle] is invoked outside a transaction, supervised by the [TaskExecutionContext].
  * 3. Close: The task is marked as completed, canceled (if cancellation was requested, or the thread interrupted), or
  *    failed (if the handler threw, or the worker shut down). If the handler's [BackgroundTaskHandler.onFailure]
@@ -236,9 +237,17 @@ internal class TaskExecution(
             env = env,
         )
         when (started.status) {
-            // Running: Execute handler
-            BackgroundTaskStatus.Running -> {
+            // Started by this execution: Execute handler
+            BackgroundTaskStatus.Running if started.isStartedByCall -> {
                 executeHandler(handler, context)
+            }
+            // Running in another execution already (e.g. a launch redelivered while another worker executes the task):
+            // Skip it, the other execution owns the attempt (if it is gone, the task is recovered by its lease)
+            BackgroundTaskStatus.Running -> {
+                log.warn(
+                    "BackgroundTask #{} [{}] is running in attempt {} already, skipped by worker [{}]",
+                    taskId, taskHandle, started.attempt, env.workerName,
+                )
             }
             // Canceled before it was ever started: Invoke the handler's cancellation callback
             BackgroundTaskStatus.Canceled if started.attempt == 0 -> {

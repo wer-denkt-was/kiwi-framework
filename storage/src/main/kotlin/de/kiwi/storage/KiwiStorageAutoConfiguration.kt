@@ -35,6 +35,7 @@ import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
+import org.springframework.http.MediaType
 import java.util.*
 
 /**
@@ -97,7 +98,8 @@ class KiwiStorageAutoConfiguration(
         @ConditionalOnMissingBean
         @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
         fun localFileController(localFileStorageService: LocalFileStorageService): LocalFileController {
-            return LocalFileController(localFileStorageService)
+            val inlineMediaTypes = props.local.inlineMediaTypes.map { MediaType.parseMediaType(it) }
+            return LocalFileController(localFileStorageService, inlineMediaTypes.toSet())
         }
     }
 

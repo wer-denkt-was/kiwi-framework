@@ -506,10 +506,17 @@ private fun CriteriaBuilder.composeOr(left: Predicate?, right: Predicate?): Pred
     else -> or(left, right)
 }
 
+/**
+ * [AccessControl] applying a side effect (e.g. a fetch join) whenever its specification is applied.
+ *
+ * Implemented explicitly instead of using interface delegation (`by delegate`): Kotlin delegation also forwards the
+ * interface's default members ([AccessControl.or], [AccessControl.and], [AccessControl.not], ...) to the delegate,
+ * which would drop the side effect on composition.
+ */
 @PublishedApi
 internal abstract class AccessControlWithSideEffect<E : Any>(
     private val delegate: AccessControl<E>,
-) : AccessControl<E> by delegate {
+) : AccessControl<E> {
 
     abstract fun applySideEffect(context: CriteriaDsl, root: Root<E>)
 

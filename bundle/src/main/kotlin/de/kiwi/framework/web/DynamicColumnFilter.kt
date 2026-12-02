@@ -6,6 +6,7 @@ import de.kiwi.api.generic.GenericEntityFilter
 import de.kiwi.api.schema.ColumnFilterConversion
 import de.kiwi.api.schema.ColumnFilterOperator
 import de.kiwi.api.schema.EntitySchema
+import de.kiwi.api.schema.FieldQueryOperation
 import de.kiwi.api.schema.ColumnField
 import org.springframework.util.MultiValueMap
 import kotlin.reflect.full.memberProperties
@@ -16,6 +17,9 @@ internal const val COLUMN_OPERATOR_SEPARATOR = ':'
 /**
  * Helper class for applying dynamic default column filters based on request parameters
  * to a [GenericEntityFilter].
+ *
+ * Columns restricted by field access control can only be filtered if the schema allows it
+ * ([EntitySchema.restrictedFieldQueryOperations]), otherwise the request is rejected with [FieldQueryRestricted].
  */
 class DynamicColumnFilter(
     private val columnFilterConversion: ColumnFilterConversion,
@@ -32,17 +36,20 @@ class DynamicColumnFilter(
 
         // Columns can not be filtered implicitly if an explicit EntityFilter property with the same name already exists
         val entityFilterProperties = filter::class.memberProperties.map { it.name }.toSet()
-        val entitySchemaColumns = schema.allColumnsIncludingSubtypes()
-        val filterableColumns = entitySchemaColumns.filter { it.fieldName !in entityFilterProperties }
+        val filterableColumns = schema.filterableColumns().filter { it.column.fieldName !in entityFilterProperties }
 
-        filterableColumns.forEach { column ->
+        filterableColumns.forEach { (column, filterAllowed) ->
             filterDescriptors
                 .filter { descriptor -> descriptor.fieldName.equals(column.fieldName, ignoreCase = true) }
                 .forEach { descriptor ->
+                    // Filtering a column restricted by field access control would disclose its value
+                    if (!filterAllowed) throw FieldQueryRestricted(column.fieldName, FieldQueryOperation.Filter)
+
                     descriptor.lookupFilterOperator(column)?.let { operator ->
+                        @Suppress("UNCHECKED_CAST")
                         filter.setColumnFilter(
                             values = descriptor.values,
-                            column = column,
+                            column = column as ColumnField<out E, Any?, *>,
                             operator = operator,
                             conversion = columnFilterConversion,
                         )

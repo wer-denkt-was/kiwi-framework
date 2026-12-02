@@ -54,7 +54,27 @@ data class KiwiStorageProperties(
         var fileServerOrigin: URI? = null,
         var parentDirectory: Path = Paths.get("storage"),
         val token: LocalFileTokenProperties = LocalFileTokenProperties(),
-    )
+        /**
+         * Media types of files served `inline` (displayed by the browser), all other files are served as `attachment`
+         * (downloaded). Wildcard subtypes are supported (e.g. all `text` types). Don't add `image/svg+xml` or
+         * `text/html`, as they may contain scripts. Files are always served with `X-Content-Type-Options: nosniff`
+         * and `Content-Security-Policy: sandbox`.
+         */
+        var inlineMediaTypes: List<String> = DEFAULT_INLINE_MEDIA_TYPES,
+    ) {
+        companion object {
+            /** Raster images and PDF documents, which can't run scripts in the application origin */
+            val DEFAULT_INLINE_MEDIA_TYPES = listOf(
+                "image/png",
+                "image/jpeg",
+                "image/gif",
+                "image/webp",
+                "image/avif",
+                "image/bmp",
+                "application/pdf",
+            )
+        }
+    }
 
     data class LocalFileTokenProperties(
         /**

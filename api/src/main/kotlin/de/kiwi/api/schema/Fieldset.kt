@@ -227,7 +227,8 @@ abstract class FieldsetsAvailable<E : Any>(
     /**
      * Map of all fieldsets defined in this fieldset aggregation
      */
-    val allFieldsets: List<Fieldset<E>> get() = fieldsetsByLowercaseName.values.toList()
+    val allFieldsets: List<Fieldset<E>>
+        get() = fieldsetsByLowercaseName.values.toList()
 
     /**
      * Get the fieldset with the given name ignoring case,
@@ -257,6 +258,10 @@ abstract class FieldsetsAvailable<E : Any>(
         replaceWith = ReplaceWith("default.extract(entity)"),
     )
     fun entityInfo(entity: E) = default.extract(entity, null) ?: emptyMap<String, Any>()
+
+    fun declaresField(fieldName: String): Boolean {
+        return fieldName.lowercase() in declaredFieldNamesLowercase
+    }
 
     override fun toString(): String {
         val entityType = schema.entityClass.name
@@ -302,6 +307,24 @@ abstract class FieldsetsAvailable<E : Any>(
     private val fieldsetProperties by lazy {
         this::class.declaredMemberProperties.filter {
             it.returnType.isSubtypeOf(typeOf<Fieldset<*>>())
+        }
+    }
+
+    private val declaredFieldNamesLowercase by lazy {
+        mutableSetOf<String>().also { fieldNamesLowercase ->
+            for (fieldset in allFieldsets + default) {
+                val fieldNames = when (fieldset) {
+                    is SingleColumnFieldset<*, *, *> -> listOf(fieldset.singleColumn.fieldName)
+                    is SingleValueFieldset<*, *> -> emptyList()
+                    is EntityFieldset<*> -> buildList {
+                        fieldset.columns.mapTo(this) { it.fieldName }
+                        fieldset.toOne.keys.mapTo(this) { it.fieldName }
+                        fieldset.toMany.keys.mapTo(this) { it.fieldName }
+                        fieldset.toManyMap.keys.mapTo(this) { it.fieldName }
+                    }
+                }
+                fieldNames.mapTo(fieldNamesLowercase) { it.lowercase() }
+            }
         }
     }
 

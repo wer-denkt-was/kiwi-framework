@@ -33,4 +33,7 @@ internal class OnTaskMessagingProviderCondition :
     override val annotationClass = ConditionalOnTaskMessagingProvider::class
     override val annotationProperty = ConditionalOnTaskMessagingProvider::value
     override val providedBeanClass = BackgroundTaskMessaging::class
+    override val setupHint = "Workers are enabled (kiwi.background-task.worker.enabled=true) and broadcast task" +
+            " messages: Configure the messaging provider (e.g. `simp`, requires spring-boot-starter-websocket)," +
+            " or disable the workers of this instance."
 }

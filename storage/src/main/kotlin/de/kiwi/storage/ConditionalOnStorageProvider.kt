@@ -29,4 +29,9 @@ internal class OnStorageProviderCondition :
     override val annotationClass = ConditionalOnStorageProvider::class
     override val annotationProperty = ConditionalOnStorageProvider::value
     override val providedBeanClass = FileStorageService::class
+    override val setupHint = "The kiwi-storage module is on the classpath and enabled by default. To set it up," +
+            " configure the storage provider (`local` also requires kiwi.storage.local.token.secret-key, `s3` the" +
+            " kiwi.storage.s3.* properties, `none` stores no files), and include" +
+            " \"classpath:db/changelog/db.storage-master.xml\" in your Liquibase master changelog. Otherwise, disable the" +
+            " module with kiwi.storage.enabled=false."
 }

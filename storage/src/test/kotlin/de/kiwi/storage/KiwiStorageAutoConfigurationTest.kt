@@ -107,6 +107,8 @@ class KiwiStorageAutoConfigurationTest {
             assertThat(context.startupFailure).rootCause()
                 .isInstanceOf(InvalidConfigurationPropertyValueException::class.java)
                 .hasMessageContaining("kiwi.storage.provider")
+                .hasMessageContaining("db.storage-master.xml")
+                .hasMessageContaining("kiwi.storage.enabled=false")
         }
     }
 

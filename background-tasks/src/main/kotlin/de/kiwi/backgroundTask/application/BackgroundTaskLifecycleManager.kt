@@ -40,12 +40,21 @@ class BackgroundTaskLifecycleManager(
     private val eventBus: EventBus,
 ) {
     /**
-     * Result of [startTask]: The task's status afterward, its current attempt, its progress (retained from previous
-     * attempts, if the task is retried or resumed), and whether it has been canceled while pending
+     * Result of [startTask]: The task's status afterward, whether this call started it ([isStartedByCall]), its current
+     * attempt, its progress (retained from previous attempts, if the task is retried or resumed), and whether it has
+     * been canceled while pending
      */
     data class StartResult(
-        /** Status of the task afterward: [Running][BackgroundTaskStatus.Running] if started by the call */
+        /**
+         * Status of the task afterward: [Running][BackgroundTaskStatus.Running] if started by the call, but also if
+         * it is running already (e.g. a redelivered launch of a task another worker executes)
+         */
         val status: BackgroundTaskStatus,
+        /**
+         * `true` only if this call started the task as a new attempt, i.e. the caller owns the [attempt] and must
+         * execute it. `false` if the task was not pending, e.g. it is running in another execution already.
+         */
+        val isStartedByCall: Boolean = false,
         /** Current execution attempt of the task */
         val attempt: Int,
         /** Progress of the task, retained from previous attempts if the task is retried or resumed */
@@ -120,11 +129,13 @@ class BackgroundTaskLifecycleManager(
     ): StartResult {
         return transactionWithTask(taskId, user) { task, record ->
             val clock = clockProvider.clock()
-            if (task.status.isPending) {
+            val isStartedByCall = task.status.isPending
+            if (isStartedByCall) {
                 record(task.started(workerName, leaseDuration, clock))
             }
             StartResult(
                 status = task.status,
+                isStartedByCall = isStartedByCall,
                 attempt = task.attempt,
                 progress = task.getProgress(objectMapper),
                 isCanceledWhilePending = task.isCanceledWhilePending(),

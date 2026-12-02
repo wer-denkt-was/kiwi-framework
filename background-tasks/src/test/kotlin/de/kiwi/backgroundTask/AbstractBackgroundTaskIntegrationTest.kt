@@ -33,6 +33,7 @@ import java.time.Clock
 import java.time.Duration
 import java.util.*
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 private val log = slf4j<AbstractBackgroundTaskIntegrationTest>()
 
@@ -630,6 +631,35 @@ abstract class AbstractBackgroundTaskIntegrationTest {
         assertEquals(2, started.attempt)
         awaitMessageForTasks<StatusChanged.Completed>(descriptor)
         assertNotEquals("crashed-worker", findTask(descriptor).leaseWorkerName)
+    }
+
+    /**
+     * A launch redelivered while the task runs on another worker (e.g. requeued by the broker when a worker's channel is
+     * closed on shutdown, or after a connection loss) must be skipped, not run a second concurrent execution of the
+     * same attempt. Regression: `startTask` returned `Running` for a task started by another worker, and the
+     * redelivered execution ran the handler as well.
+     */
+    @Test
+    fun redeliveredLaunchOfRunningTaskIsSkipped() {
+        val descriptor = backgroundTaskService.launch(ExampleTaskRequest(message = "Once", delayMs = 1500), testUser)
+        awaitMessageForTasks<StatusChanged.Started>(descriptor)
+
+        // Redeliver the launch to all default workers while the task is running: The worker executing the task
+        // rejects the duplicate submission, the other worker must skip the task as it has been started already
+        val taskUser = BackgroundTaskUserDescriptor.delegateOf(testUser)
+        val redelivered = listOf("backgroundTaskWorker-0", "backgroundTaskWorker-1").map { workerName ->
+            applicationContext.getBean<BackgroundTaskWorker>(workerName).submit(descriptor, taskUser)
+        }
+        redelivered.forEach { outcome ->
+            assertEquals(BackgroundTaskWorker.ExecutionOutcome.Executed, outcome.get(defaultTimeout.toMillis(), TimeUnit.MILLISECONDS))
+        }
+
+        awaitMessageForTasks<StatusChanged.Completed>(descriptor)
+        assertStatusForTaskEntities(BackgroundTaskStatus.Completed, descriptor)
+        assertEquals(listOf("handle"), taskInvocations.methodsFor(descriptor.taskHandle))
+        val started = backgroundTaskMessaging.messagesFor(descriptor.taskHandle).filterIsInstance<StatusChanged.Started>()
+        assertEquals(1, started.size) { "Started more than once: $started" }
+        assertEquals(1, findTask(descriptor).attempt)
     }
 
     @Test

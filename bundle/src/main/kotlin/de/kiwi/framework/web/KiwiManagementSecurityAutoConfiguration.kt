@@ -85,7 +85,11 @@ class KiwiManagementSecurityAutoConfiguration(private val props: KiwiFrameworkPr
             securityMatcher(EndpointRequest.toAnyEndpoint())
             authenticationManager = ProviderManager(managementAuthenticationProvider)
             authorizeHttpRequests {
-                authorize(EndpointRequest.to(*permitAllEndpoints), permitAll)
+                // EndpointRequest.to() without endpoint ids matches *all* endpoints, thus an empty set must not add
+                // a permit-all rule, but require authentication for all endpoints instead
+                if (permitAllEndpoints.isNotEmpty()) {
+                    authorize(EndpointRequest.to(*permitAllEndpoints), permitAll)
+                }
                 authorize(anyRequest, hasRole(managementRole))
             }
 

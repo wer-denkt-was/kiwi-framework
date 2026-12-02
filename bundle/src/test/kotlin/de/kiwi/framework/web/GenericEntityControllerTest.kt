@@ -740,6 +740,56 @@ class GenericEntityControllerTest {
         }
     }
 
+    private fun ResultActionsDsl.andExpectFieldQueryRestricted(fieldName: String, operation: String) = andExpect {
+        status { isBadRequest() }
+        content {
+            json(
+                compareMode = JsonCompareMode.LENIENT,
+                jsonContent = """{
+                    "message": "field-query-restricted",
+                    "arguments": {"fieldName": "$fieldName", "operation": "$operation"}
+                }"""
+            )
+        }
+    }
+
+    @Test
+    fun listEntitiesColumnFilterOnRestrictedFieldRejected() {
+        // Publisher.contact is restricted by field access control, filtering would disclose its value
+        mvc.get("/publisher") {
+            queryParam("contact", "Germany")
+        }.andDo { print() }.andExpectFieldQueryRestricted("contact", "Filter")
+    }
+
+    @Test
+    fun listEntitiesColumnFilterOnRestrictedFieldAllowedByOptIn() {
+        // Author.email is restricted, but the schema allows filtering it
+        mvc.get("/author") {
+            queryParam("email", "first@author")
+        }.andDo { print() }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun listEntitiesSortByRestrictedFieldRejected() {
+        // Author.email may be filtered, but not sorted by
+        mvc.get("/author") {
+            queryParam("_sort", "email")
+        }.andDo { print() }.andExpectFieldQueryRestricted("email", "Sort")
+
+        // Restricted field of a to-one relation: Publication.publisher -> Publisher.contact
+        mvc.get("/publication") {
+            queryParam("_sort", "publisher.contact")
+        }.andDo { print() }.andExpectFieldQueryRestricted("contact", "Sort")
+    }
+
+    @Test
+    fun listEntitiesSortByRestrictedRelationAllowedByOptIn() {
+        // Publication.publisher is restricted, but the schema allows sorting by it
+        mvc.get("/publication") {
+            queryParam("_sort", "publisher.name,desc")
+        }.andDo { print() }.andExpect { status { isOk() } }
+    }
+
     @Test
     fun listEntitiesInvalidColumnFilterAmbiguousValues() {
         mvc.get("/publisher") {

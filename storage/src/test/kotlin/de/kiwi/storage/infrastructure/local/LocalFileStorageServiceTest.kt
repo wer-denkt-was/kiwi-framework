@@ -42,6 +42,7 @@ class LocalFileStorageServiceTest {
             props = KiwiStorageProperties.LocalFileProperties(parentDirectory = temporaryParentDirectory),
             servletContext = MockServletContext(),
         )
+        localFileStorageService.afterPropertiesSet()
 
         mockServletRequest = MockHttpServletRequest()
         mockServletRequest.method = "http"
@@ -75,10 +76,14 @@ class LocalFileStorageServiceTest {
     fun servletContextPath() {
         val servletContext = MockServletContext().apply { contextPath = "/ctx" }
         val service = LocalFileStorageService(
-            tokenService = HmacLocalFileTokenService(ByteArray(32) { it.toByte() }, clockProvider = ClockProvider.SystemUTC),
+            tokenService = HmacLocalFileTokenService(
+                ByteArray(32) { it.toByte() },
+                clockProvider = ClockProvider.SystemUTC,
+            ),
             props = KiwiStorageProperties.LocalFileProperties(parentDirectory = temporaryParentDirectory),
             servletContext = servletContext,
         )
+        service.afterPropertiesSet()
 
         val content = "Hello Context".toByteArray(Charsets.UTF_8)
         val result = service.uploadFileData(
@@ -194,8 +199,8 @@ class LocalFileStorageServiceTest {
             ?: fail("Failed to access private file ${uuid}/${filename} with token [$signedToken]")
 
         println("$signedFileUri => $fileResource")
-        assertTrue(fileResource.exists())
-        assertArrayEquals(content, fileResource.inputStream.readAllBytes())
+        assertTrue(fileResource.resource.exists())
+        assertArrayEquals(content, fileResource.resource.inputStream.readAllBytes())
     }
 
     @Test
@@ -222,8 +227,9 @@ class LocalFileStorageServiceTest {
             ?: fail("Failed to access public file ${uuid}/${filename}")
 
         println("$publicFileUri => $fileResource")
-        assertTrue(fileResource.exists())
-        assertArrayEquals(content, fileResource.inputStream.use { it.readAllBytes() })
+        assertTrue(fileResource.resource.exists())
+        assertArrayEquals(content, fileResource.resource.inputStream.use { it.readAllBytes() })
+        assertEquals(MediaType.TEXT_PLAIN, fileResource.contentType)
     }
 
     private fun prepareSplitFileUri(fileUri: URI): Pair<UUID, String> {

@@ -1,6 +1,5 @@
 package de.kiwi.framework.web
 
-import tools.jackson.databind.JsonNode
 import de.kiwi.api.application.service.CommandQueryBus
 import de.kiwi.api.application.service.EntityTypeProvider
 import de.kiwi.api.application.service.QuerySchemaProvider
@@ -23,6 +22,7 @@ import org.springframework.web.servlet.function.ServerRequest
 import org.springframework.web.servlet.function.ServerResponse
 import org.springframework.web.servlet.function.body
 import org.springframework.web.servlet.function.paramOrNull
+import tools.jackson.databind.JsonNode
 
 class GenericEntityMethodHandler(
     private val commandQueryBus: CommandQueryBus,
@@ -34,8 +34,10 @@ class GenericEntityMethodHandler(
     private val paginationResolver: PaginationResolver,
     private val fieldsetValidationService: FieldsetValidationService,
     private val conversionService: ConversionService,
+    /** Evaluation of dynamic fieldsets (`_fields`), see `kiwi.web.dynamic-fieldsets` */
+    dynamicFieldsets: DynamicFieldsetsMode = DynamicFieldsetsMode.Enabled,
 ) {
-    private val fieldsetParser = DynamicFieldsetParser(querySchemaProvider)
+    private val fieldsetParser = DynamicFieldsetParser(querySchemaProvider, dynamicFieldsets)
     private val columnFilterConversion = StandardColumnFilterConversion(conversionService, entityTypeProvider)
     private val columnFilter = DynamicColumnFilter(columnFilterConversion)
 
@@ -53,6 +55,9 @@ class GenericEntityMethodHandler(
             ?: implicitEntityFilter()
 
         columnFilter.addColumnFilters(schema, entityFilter, request.params())
+
+        // Sorting by a field restricted by field access control would disclose the order of its values
+        schema.assertSortAllowed(pagination.sort)
 
         val query = genericHandlerProvider.entityQuery(schema.entityClass)
         query.filter = entityFilter

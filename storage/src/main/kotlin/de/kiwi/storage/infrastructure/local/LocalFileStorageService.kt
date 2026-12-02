@@ -5,8 +5,11 @@ import de.kiwi.storage.KiwiStorageProperties
 import de.kiwi.storage.infrastructure.fileChecksumSha256
 import de.kiwi.storage.infrastructure.formatChecksum
 import jakarta.servlet.ServletContext
+import org.springframework.beans.factory.InitializingBean
 import org.springframework.core.io.FileSystemResource
 import org.springframework.core.io.Resource
+import org.springframework.http.InvalidMediaTypeException
+import org.springframework.http.MediaType
 import org.springframework.util.unit.DataSize
 import org.springframework.web.context.request.RequestContextHolder
 import org.springframework.web.context.request.ServletRequestAttributes
@@ -24,24 +27,41 @@ class LocalFileStorageService(
     private val tokenService: LocalFileTokenService,
     private val props: KiwiStorageProperties.LocalFileProperties,
     private val servletContext: ServletContext?,
-) : FileStorageService {
-    init {
-        Files.createDirectories(props.parentDirectory)
-    }
+) : FileStorageService, InitializingBean {
 
     companion object {
         const val LOCAL_STORAGE_ENDPOINT = "/file/storage"
         const val LOCAL_STORAGE_TOKEN_PARAM = "_signedToken"
 
-        private val FILE_PATH_REGEX = Regex("/(?<uuid>[0-9a-f\\-]+)/(?<filename>.+)", RegexOption.IGNORE_CASE)
+        private val FILE_PATH_REGEX = "/(?<uuid>[0-9a-f\\-]+)/(?<filename>.+)".toRegex(RegexOption.IGNORE_CASE)
 
         private const val PUBLIC_ACCESS_METAFILE = ".__public__."
+        private const val CONTENT_TYPE_METAFILE = ".__content-type__."
     }
 
-    fun accessFileResource(uuid: UUID, filename: String, signedToken: String?): Resource? {
+    /**
+     * File resource of a stored file, together with its stored content type.
+     * The content type is `null` for files stored before content types were recorded.
+     */
+    data class FileResourceHandle(
+        /** Stored file */
+        val resource: Resource,
+        /** Content type of the file, recorded on upload */
+        val contentType: MediaType?,
+    )
+
+    override fun afterPropertiesSet() {
+        Files.createDirectories(props.parentDirectory)
+    }
+
+    fun accessFileResource(uuid: UUID, filename: String, signedToken: String?): FileResourceHandle? {
         val filePath = resolveFilePath(uuid, filename)
-        val authorized = isFileAccessAuthorized(filePath, uuid, signedToken)
-        return if (authorized) FileSystemResource(filePath) else null
+        val authorized = isFileAccessAuthorized(filePath, uuid, filename, signedToken)
+        return if (!authorized) null else {
+            val resource = FileSystemResource(filePath)
+            val contentType = readContentType(filePath)
+            FileResourceHandle(resource, contentType)
+        }
     }
 
     override fun uploadFileData(fileUpload: FileStorageService.FileUpload): FileStorageService.UploadResult {
@@ -53,6 +73,9 @@ class LocalFileStorageService(
         // Write file data to disk
         Files.createDirectories(filePath.parent)
         val fileLength = fileUpload.resource.inputStream.use { data -> Files.copy(data, filePath) }
+
+        // Record the content type, used when serving the file
+        writeContentTypeMetafile(filePath, fileUpload.contentType)
 
         // If file-upload has public access, generate a public-access metafile
         if (fileUpload.publicAccess) {
@@ -114,6 +137,7 @@ class LocalFileStorageService(
         val (uuid, filename) = parseFileUri(fileUri)
         val file = resolveFilePath(uuid, filename)
         Files.deleteIfExists(file)
+        Files.deleteIfExists(resolveMetafile(file, CONTENT_TYPE_METAFILE))
     }
 
     override fun downloadFileData(fileUri: URI, destination: Path) =
@@ -134,8 +158,8 @@ class LocalFileStorageService(
     }
 
     override fun signFileUri(fileUri: URI, duration: Duration): FileStorageService.SignedFileUri {
-        val (uuid, _) = parseFileUri(fileUri)
-        val (signedToken, expiresOn) = tokenService.generateToken(uuid, duration)
+        val (uuid, filename) = parseFileUri(fileUri)
+        val (signedToken, expiresOn) = tokenService.generateToken(uuid, filename, duration)
 
         val signedUri = UriComponentsBuilder
             .fromUri(fileUri)
@@ -173,12 +197,31 @@ class LocalFileStorageService(
 
         val uuid = UUID.fromString(pathMatch.groups["uuid"]!!.value)
         val filename = pathMatch.groups["filename"]!!.value
-        return Pair(uuid, filename)
+        return uuid to filename
     }
 
     private fun createPublicAccessMetafile(file: Path) {
         val publicAccessMetafile = resolveMetafile(file, PUBLIC_ACCESS_METAFILE)
         Files.createFile(publicAccessMetafile)
+    }
+
+    private fun writeContentTypeMetafile(file: Path, contentType: String) {
+        // Only record valid media types, files with an invalid content type are served as application/octet-stream
+        val mediaType = parseMediaTypeOrNull(contentType) ?: MediaType.APPLICATION_OCTET_STREAM
+        Files.writeString(resolveMetafile(file, CONTENT_TYPE_METAFILE), mediaType.toString())
+    }
+
+    private fun readContentType(file: Path): MediaType? {
+        val contentTypeMetafile = resolveMetafile(file, CONTENT_TYPE_METAFILE)
+        if (!Files.exists(contentTypeMetafile)) return null
+        val contentTypeData = Files.readString(contentTypeMetafile).trim()
+        return parseMediaTypeOrNull(contentTypeData) ?: MediaType.APPLICATION_OCTET_STREAM
+    }
+
+    private fun parseMediaTypeOrNull(contentType: String): MediaType? = try {
+        MediaType.parseMediaType(contentType).takeIf { it.isConcrete }
+    } catch (_: InvalidMediaTypeException) {
+        null
     }
 
     private fun isPublicAccessFile(file: Path): Boolean {
@@ -195,13 +238,18 @@ class LocalFileStorageService(
     private fun isFileAccessAuthorized(
         filePath: Path,
         fileUuid: UUID,
+        filename: String,
         signedToken: String?,
     ): Boolean {
         // Skip authorization check if public-access metafile exists
         if (isPublicAccessFile(filePath)) return true
 
         // Check if given token grants access to the file
-        return signedToken != null && tokenService.verifyToken(signedToken, fileUuid)
+        return signedToken != null && tokenService.verifyToken(
+            token = signedToken,
+            fileUuid = fileUuid,
+            filename = filename,
+        )
     }
 }
 

@@ -31,7 +31,7 @@ private val log = slf4j<LocalBackgroundTaskQueue>()
 class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
     private val random = SecureRandom().asKotlinRandom()
     private val registeredWorkers = CopyOnWriteArrayList<BackgroundTaskWorker>()
-    private val taskWorkerAssignments = ConcurrentHashMap<UUID, BackgroundTaskWorker>()
+    private val taskWorkerAssignments = ConcurrentHashMap<UUID, List<BackgroundTaskWorker>>()
 
     /** Scheduler of the retries, a single daemon thread (enqueueing a retry only submits it to a worker) */
     private val retryScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(
@@ -40,7 +40,7 @@ class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
 
     override fun enqueueLaunch(descriptor: BackgroundTaskDescriptor, user: BackgroundTaskUserDescriptor) {
         // Filter available workers that may accept the request
-        val availableWorkers = registeredWorkers.filter { worker ->
+        val availableWorkers: List<BackgroundTaskWorker> = registeredWorkers.filter { worker ->
             worker.acceptsCategory(descriptor.request.category)
         }
 
@@ -51,18 +51,18 @@ class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
         // Submit task-request and register cleanup
         val taskHandle = descriptor.taskHandle
         val future = synchronized(taskWorkerAssignments) {
-            taskWorkerAssignments[taskHandle] = selectedWorker
+            assignTaskWorker(taskHandle, selectedWorker)
             try {
                 selectedWorker.submit(descriptor, user)
             } catch (ex: Exception) {
-                taskWorkerAssignments.remove(taskHandle, selectedWorker)
+                unassignTaskWorker(taskHandle, selectedWorker)
                 throw BackgroundTaskQueue.TaskEnqueueFailed(descriptor, reason = ex.message)
             }
         }
 
         future.whenComplete { outcome, _ ->
             // Release the assignment before scheduling a retry, which may be assigned to the same worker
-            taskWorkerAssignments.remove(taskHandle, selectedWorker)
+            unassignTaskWorker(taskHandle, selectedWorker)
             when (outcome) {
                 null, ExecutionOutcome.Executed -> Unit // done
                 is ExecutionOutcome.Retry -> scheduleRetry(
@@ -72,6 +72,19 @@ class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
                     previousWorker = selectedWorker,
                 )
             }
+        }
+    }
+
+    private fun assignTaskWorker(taskHandle: UUID, worker: BackgroundTaskWorker) {
+        taskWorkerAssignments.compute(taskHandle) { _, assigned ->
+            assigned.orEmpty() + worker
+        }
+    }
+
+    private fun unassignTaskWorker(taskHandle: UUID, worker: BackgroundTaskWorker) {
+        taskWorkerAssignments.compute(taskHandle) { _, assigned ->
+            val unassigned = assigned.orEmpty() - worker
+            unassigned.ifEmpty { null }
         }
     }
 
@@ -115,8 +128,15 @@ class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
 
     override fun enqueueCancel(taskHandle: UUID, user: BackgroundTaskUserDescriptor): Boolean {
         // Task may not be assigned (anymore), e.g. if it has been completed in the meantime
-        val assignedWorker = taskWorkerAssignments[taskHandle] ?: return false
-        return assignedWorker.cancel(taskHandle, user)
+        val assignedWorkers = taskWorkerAssignments[taskHandle] ?: return false
+
+        // Send cancel-signal to all assigned workers, don't short-circuit
+        var result = false
+        for (assignedWorker in assignedWorkers) {
+            val canceled = assignedWorker.cancel(taskHandle, user)
+            result = result || canceled
+        }
+        return result
     }
 
     override fun checkAvailable(): Boolean {

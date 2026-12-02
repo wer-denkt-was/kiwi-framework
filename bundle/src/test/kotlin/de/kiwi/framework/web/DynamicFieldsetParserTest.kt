@@ -3,7 +3,10 @@ package de.kiwi.framework.web
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import de.kiwi.api.schema.*
+import de.kiwi.api.application.service.QuerySchemaProvider
 import de.kiwi.framework.SpringBootApplicationWithoutKiwi
+import de.kiwi.framework.infrastructure.generic.Publisher
+import de.kiwi.framework.infrastructure.generic.PublisherSchema
 import de.kiwi.framework.infrastructure.generic.AuthorSchema
 import de.kiwi.framework.infrastructure.generic.PublicationFieldsets
 import de.kiwi.framework.infrastructure.generic.PublicationSchema
@@ -140,5 +143,65 @@ class DynamicFieldsetParserTest {
         }
         println(ex.message)
         assertThat(ex.message, containsStringIgnoringCase("and"))
+    }
+
+    /** Publisher only declares its `id` and `name` in fieldsets */
+    private val restrictedPublisherProvider = object : QuerySchemaProvider by TestSchemaProvider() {
+        @Suppress("UNCHECKED_CAST")
+        override fun <E : Any> findAvailableFieldsets(entityType: Class<E>): FieldsetsAvailable<E>? = when (entityType) {
+            Publisher::class.java -> object : FieldsetsAvailable<Publisher>(PublisherSchema) {
+                override val default = PublisherSchema.buildFieldset("default") {
+                    include(PublisherSchema.id, PublisherSchema.name)
+                }
+            } as FieldsetsAvailable<E>
+
+            else -> TestSchemaProvider().findAvailableFieldsets(entityType)
+        }
+    }
+
+    @Test
+    fun declaredOnlyAllowsDeclaredFields() {
+        val declaredOnly = DynamicFieldsetParser(restrictedPublisherProvider, DynamicFieldsetsMode.DeclaredOnly)
+        val result = declaredOnly.parseFieldset(PublicationFieldsets, "id,title,publisher:(id,name)")
+        val entityFieldset = assertInstanceOf(EntityFieldset::class.java, result)
+        assertThat(entityFieldset.toOne, aMapWithSize(1))
+    }
+
+    @Test
+    fun declaredOnlyRejectsUndeclaredFields() {
+        val declaredOnly = DynamicFieldsetParser(restrictedPublisherProvider, DynamicFieldsetsMode.DeclaredOnly)
+
+        // Nested in a relation's dynamic fieldset, as single-column reference, and at the root
+        listOf(
+            PublicationFieldsets to "id,publisher:(id,contact)",
+            PublicationFieldsets to "id,publisher:!contact",
+        ).forEach { (fieldsets, fields) ->
+            val ex = assertThrows(DynamicFieldsetParser.DynamicFieldNotDeclared::class.java) {
+                declaredOnly.parseFieldset(fieldsets, fields)
+            }
+            assertThat(ex.args, hasEntry("fieldName", "contact"))
+            assertThat(ex.args, hasEntry("entityType", "Publisher"))
+        }
+
+        val restrictedPublisherFieldsets = restrictedPublisherProvider.findAvailableFieldsets(Publisher::class.java)!!
+        val ex = assertThrows(DynamicFieldsetParser.DynamicFieldNotDeclared::class.java) {
+            declaredOnly.parseFieldset(restrictedPublisherFieldsets, "id,publications:(id)")
+        }
+        assertThat(ex.args, hasEntry("fieldName", "publications"))
+    }
+
+    @Test
+    fun enabledAllowsAllSchemaFields() {
+        val enabled = DynamicFieldsetParser(restrictedPublisherProvider, DynamicFieldsetsMode.Enabled)
+        val result = enabled.parseFieldset(PublicationFieldsets, "id,publisher:(id,contact)")
+        assertInstanceOf(EntityFieldset::class.java, result)
+    }
+
+    @Test
+    fun disabledRejectsDynamicFieldsets() {
+        val disabled = DynamicFieldsetParser(TestSchemaProvider(), DynamicFieldsetsMode.Disabled)
+        assertThrows(DynamicFieldsetParser.DynamicFieldsetsDisabled::class.java) {
+            disabled.parseFieldset(PublicationFieldsets, "id")
+        }
     }
 }

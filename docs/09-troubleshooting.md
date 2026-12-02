@@ -23,8 +23,15 @@ the classpath, the migrations are silently skipped. To resolve this, make sure t
 2. The master changelog is located at `src/main/resources/db/changelog/db.changelog-master.yaml`, or configured in
    `spring.liquibase.change-log`
 3. The master changelog includes the changelogs of the Kiwi modules your application uses, i.e.
-   `classpath:db/changelog/db.storage-master.xml` and `classpath:db/changelog/db.audit-log-master.xml`
-   (see [Chapter 1: "Database migrations"](./01-introduction.md#database-migrations))
+   `classpath:db/changelog/db.storage-master.xml`, `classpath:db/changelog/db.audit-log-master.xml` and
+   `classpath:db/changelog/db.background-tasks-master.xml`
+   (see [Chapter 1: "Database migrations"](./01-introduction.md#database-migrations) and
+   [Chapter 10: "Setting up the Module"](./10-background-tasks.md#setting-up-the-module))
+
+For a missing table of a Kiwi module (`kiwi_file`, `kiwi_audit_log`, `kiwi_background_task…`), the startup failure
+report names the module and the changelog to include. Modules included but not configured fail the startup with the
+required properties, e.g. `kiwi.storage.provider` or `kiwi.background-task.queue.provider`, and how to disable the
+module instead (`kiwi.storage.enabled=false`, `kiwi.background-task.enabled=false`).
 
 ### "Not a managed type" for application entities
 

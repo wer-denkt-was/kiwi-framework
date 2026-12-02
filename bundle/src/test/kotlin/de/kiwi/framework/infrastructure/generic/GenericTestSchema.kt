@@ -58,6 +58,12 @@ object AuthorSchema : EntitySchema<Author>() {
             else -> null
         }
     }
+
+    // Restricted email may be filtered, but not sorted by clients
+    override fun restrictedFieldQueryOperations(field: EntitySchemaField<Author>) = when (field) {
+        email -> setOf(FieldQueryOperation.Filter)
+        else -> emptySet()
+    }
 }
 
 object PublicationCount : EntityComputation<Author, Int> {
@@ -110,6 +116,12 @@ object PublicationSchema : EntitySchema<Publication>() {
 
             else -> null
         }
+    }
+
+    // Clients may sort by the restricted publisher relation (e.g. publisher.name)
+    override fun restrictedFieldQueryOperations(field: EntitySchemaField<Publication>) = when (field) {
+        publisher -> setOf(FieldQueryOperation.Sort)
+        else -> emptySet()
     }
 }
 

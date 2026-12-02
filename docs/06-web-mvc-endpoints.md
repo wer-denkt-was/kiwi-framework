@@ -383,7 +383,9 @@ GET /TodoItem?_page=0&_size=20&_sort=status,desc&_sort=order
 GET /TodoItem?_sort=list.title
 ```
 
-An unknown sort field is rejected with `400 Bad Request` (`invalid-query-sort`).
+An unknown sort field is rejected with `400 Bad Request` (`invalid-query-sort`). Fields restricted by field access
+control can't be sorted by, unless the schema allows it (`field-query-restricted`, see
+[Chapter 4: "Filtering and Sorting Restricted Fields"](./04-querying-access-control.md#filtering-and-sorting-restricted-fields)).
 
 The parameter names can be changed using configuration properties. They apply to the generated endpoints and to the
 `Pageable`/`Sort` arguments of your own controllers:
@@ -467,6 +469,8 @@ The following rules apply:
 
 - Column names and operator symbols are case-sensitive.
 - Columns of subtype schemas can be filtered as well.
+- Columns restricted by field access control can't be filtered, unless the schema allows it (see
+  [Chapter 4: "Filtering and Sorting Restricted Fields"](./04-querying-access-control.md#filtering-and-sorting-restricted-fields)).
 - Parameters that don't match a column are ignored, so typing errors in column names go unnoticed.
 - If an entity filter property has the same name as a column, the parameter is bound to the entity filter property and
   no column filter is applied.
@@ -480,6 +484,7 @@ Invalid column filters are rejected with `400 Bad Request` and one of the follow
 | `operator-value-ambiguous`        | Several values given for an operator taking exactly one value |
 | `operator-not-applicable`         | The operator cannot be applied to the column's value type     |
 | `column-filter-conversion-failed` | The value could not be converted into the column's type       |
+| `field-query-restricted`          | The column is restricted by field access control              |
 
 ### Dynamic Fieldsets
 
@@ -498,7 +503,34 @@ See [Chapter 8: "Dynamic Fieldset Syntax"](./08-advanced.md#dynamic-fieldset-syn
 If `_fields` is given and not empty, `_fieldset` is ignored. A syntax error is rejected with `400 Bad Request`
 (`parse-dynamic-fieldset`). Dynamic fieldsets are validated like named fieldsets before they are queried: by default,
 recursive fieldsets and nesting deeper than three levels are rejected with `400 Bad Request` (`invalid-fieldset`),
-configured by `kiwi.fieldset-validation.no-cycles` and `kiwi.fieldset-validation.max-depth`.
+configured by `kiwi.fieldset-validation.no-cycles` and `kiwi.fieldset-validation.max-depth`. Only to-many relations
+count towards the depth: To-one relations are joined within the same query, and are only limited by the cycle check.
+
+**The entity schema is the exposure boundary of dynamic fieldsets.** A dynamic fieldset may contain every column and
+relation of the entity schema, recursively through the schemas of related entities, not only the fields of your
+declared fieldsets. Keep this in mind when designing schemas:
+
+- Only declare a relation in a schema if the related entities may be read through it. In particular, declare a
+  to-many relation only if all child entities are supposed to be accessible in bulk from the parent.
+- Row access control (`AccessControl`) is only applied to the queried root entities. Related entities are joined or
+  queried through the relation, without their own row access control. A user who may read a `TodoItem` can read
+  `?_fields=id,list:(owner:(email))` even if they may not read the `User` directly.
+- Field access control (`fieldAccessControl`) is applied to the fields of related entities as well. Use it to
+  hide fields that must not be read through a relation (see
+  [Chapter 4: "Field Access Control"](./04-querying-access-control.md#field-access-control)).
+
+To restrict dynamic fieldsets, set `kiwi.web.dynamic-fieldsets`:
+
+| Value           | Allowed fields                                                                                  |
+|-----------------|-------------------------------------------------------------------------------------------------|
+| `enabled`       | All fields of the entity schemas (default)                                                      |
+| `declared-only` | Only fields included in a declared fieldset (`FieldsetsAvailable`) of the respective entity     |
+| `disabled`      | None, the `_fields` parameter is rejected with `400 Bad Request` (`dynamic-fieldsets-disabled`) |
+
+With `declared-only`, a field that isn't included in any declared fieldset of its entity (the root entity, or the
+related entity of a nested fieldset) is rejected with `400 Bad Request` (`dynamic-fieldset-field-not-declared`, with
+the arguments `entityType` and `fieldName`). Entities without declared fieldsets only allow the fields of their
+implicit default fieldset. With `disabled`, the `_fields` parameter is not documented in the OpenAPI specification.
 
 ### Accelerated responses
 

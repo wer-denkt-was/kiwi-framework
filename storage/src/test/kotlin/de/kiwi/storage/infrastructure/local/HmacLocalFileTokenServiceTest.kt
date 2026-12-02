@@ -16,54 +16,66 @@ class HmacLocalFileTokenServiceTest {
     private val tokenService = HmacLocalFileTokenService(secretKey, clockProvider = { clock })
 
     private val fileUuid = UUID.randomUUID()
+    private val filename = "some-test-file.txt"
 
     @Test
     fun validToken() {
-        val (token, expiresOn) = tokenService.generateToken(fileUuid, Duration.ofMinutes(30))
+        val (token, expiresOn) = tokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
 
         assertEquals(now.plus(Duration.ofMinutes(30)), expiresOn)
-        assertTrue(tokenService.verifyToken(token, fileUuid))
+        assertTrue(tokenService.verifyToken(token, fileUuid, filename))
         assertTrue(token.matches(Regex("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")), "Token must be URL-safe: $token")
     }
 
     @Test
     fun expiredToken() {
-        val (token, _) = tokenService.generateToken(fileUuid, Duration.ofMinutes(30))
-
+        val (token, _) = tokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
         clock = Clock.fixed(now.plus(Duration.ofMinutes(30)), ZoneOffset.UTC)
-        assertFalse(tokenService.verifyToken(token, fileUuid))
+        assertFalse(tokenService.verifyToken(token, fileUuid, filename))
     }
 
     @Test
-    fun tokenForOtherFile() {
-        val (token, _) = tokenService.generateToken(fileUuid, Duration.ofMinutes(30))
+    fun tokenForOtherFileUuid() {
+        val (token, _) = tokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
+        assertFalse(tokenService.verifyToken(token, UUID.randomUUID(), filename))
+    }
 
-        assertFalse(tokenService.verifyToken(token, UUID.randomUUID()))
+    @Test
+    fun tokenForOtherFilename() {
+        val (token, _) = tokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
+        assertFalse(tokenService.verifyToken(token, fileUuid, "other-file.png"))
     }
 
     @Test
     fun tokenWithOtherSecretKey() {
         val otherSecretKey = ByteArray(32) { 42 }
         val otherTokenService = HmacLocalFileTokenService(otherSecretKey, clockProvider = { clock })
-        val (token, _) = otherTokenService.generateToken(fileUuid, Duration.ofMinutes(30))
+        val (token, _) = otherTokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
 
-        assertFalse(tokenService.verifyToken(token, fileUuid))
+        assertFalse(tokenService.verifyToken(token, fileUuid, filename))
     }
 
     @Test
     fun tamperedToken() {
-        val (token, _) = tokenService.generateToken(fileUuid, Duration.ofMinutes(30))
+        val (token, _) = tokenService.generateToken(fileUuid, filename, Duration.ofMinutes(30))
         val (_, signature) = token.split('.')
-        val extendedPayload = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString("v1:$fileUuid:${now.plus(Duration.ofDays(365)).epochSecond}".toByteArray())
 
-        assertFalse(tokenService.verifyToken("$extendedPayload.$signature", fileUuid))
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val encodedFilename = encoder.encodeToString(filename.toByteArray())
+        val farFutureExpiration = now.plus(Duration.ofDays(365)).epochSecond
+        val tamperedTokenContent = "v2:$fileUuid:$encodedFilename:${farFutureExpiration}".toByteArray()
+        val extendedPayload = encoder.encodeToString(tamperedTokenContent)
+        val tamperedToken = "$extendedPayload.$signature"
+
+        assertFalse(tokenService.verifyToken(tamperedToken, fileUuid, filename))
     }
 
     @Test
     fun malformedTokens() {
         listOf("", ".", "a.b.c", "not-a-token", "!!!.???").forEach { token ->
-            assertFalse(tokenService.verifyToken(token, fileUuid), "Malformed token [$token] must be rejected")
+            assertFalse(tokenService.verifyToken(token, fileUuid, filename)) {
+                "Malformed token [$token] must be rejected"
+            }
         }
     }
 

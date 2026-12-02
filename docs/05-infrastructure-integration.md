@@ -221,15 +221,20 @@ The pagination properties apply to the Kiwi endpoints and to `Pageable` controll
 
 Prefix `kiwi.web`:
 
-| Property             | Type        | Default                               | Description                                   |
-|----------------------|-------------|---------------------------------------|-----------------------------------------------|
-| `enabled`            | Boolean     | `true`                                | Enable the Kiwi web layer                     |
-| `generic-controller` | Boolean     | `true`                                | Enable the generic entity endpoints           |
-| `report-controller`  | Boolean     | `true`                                | Enable the analytical report endpoints        |
-| `naming-strategy`    | Set of Enum | `CamelCase`, `SnakeCase`, `Lowercase` | Entity name variants mapped to endpoint paths |
+| Property             | Type        | Default                               | Description                                       |
+|----------------------|-------------|---------------------------------------|---------------------------------------------------|
+| `enabled`            | Boolean     | `true`                                | Enable the Kiwi web layer                         |
+| `generic-controller` | Boolean     | `true`                                | Enable the generic entity endpoints               |
+| `report-controller`  | Boolean     | `true`                                | Enable the analytical report endpoints            |
+| `naming-strategy`    | Set of Enum | `CamelCase`, `SnakeCase`, `Lowercase` | Entity name variants mapped to endpoint paths     |
+| `dynamic-fieldsets`  | Enum        | `Enabled`                             | Fields allowed in dynamic fieldsets (`_fields`)   |
 
 With the default `naming-strategy`, the `TodoList` entity is served at `/TodoList`, `/todo_list` and `/todolist`.
 See [Chapter 6: "Generic Entity Endpoints"](./06-web-mvc-endpoints.md#generic-entity-endpoints).
+
+`dynamic-fieldsets` is one of `Enabled` (all fields of the entity schemas), `DeclaredOnly` (only fields included in a
+declared fieldset of the respective entity) and `Disabled` (the `_fields` parameter is rejected), see
+[Chapter 6: "Dynamic Fieldsets"](./06-web-mvc-endpoints.md#dynamic-fieldsets).
 
 Prefix `kiwi.web.open-api`:
 
@@ -300,12 +305,13 @@ Prefix `kiwi.storage` (`kiwi-storage` module, see ["File Storage"](#file-storage
 
 Prefix `kiwi.storage.local`:
 
-| Property             | Type   | Default   | Description                                                        |
-|----------------------|--------|-----------|--------------------------------------------------------------------|
-| `parent-directory`   | Path   | `storage` | Directory storing the files                                        |
-| `token.secret-key`   | String | -         | Base64-encoded key signing file URIs, at least 256 bits, required  |
-| `file-server-origin` | URI    | -         | Origin of file URIs, required for uploads outside of HTTP requests |
-| `force-scheme`       | String | -         | Scheme of file URIs, e.g. `https` behind a TLS-terminating proxy   |
+| Property             | Type         | Default                   | Description                                                        |
+|----------------------|--------------|---------------------------|--------------------------------------------------------------------|
+| `parent-directory`   | Path         | `storage`                 | Directory storing the files                                        |
+| `token.secret-key`   | String       | -                         | Base64-encoded key signing file URIs, at least 256 bits, required  |
+| `file-server-origin` | URI          | -                         | Origin of file URIs, required for uploads outside of HTTP requests |
+| `force-scheme`       | String       | -                         | Scheme of file URIs, e.g. `https` behind a TLS-terminating proxy   |
+| `inline-media-types` | List<String> | raster images, PDF, below | Media types served `inline`, all others are served as `attachment` |
 
 Prefix `kiwi.storage.s3`:
 
@@ -1050,7 +1056,8 @@ the file. Otherwise, it responds with `403 Forbidden`, and with `404 Not Found` 
 The controller is only registered if the local provider is configured.
 
 The tokens are generated and verified by the `LocalFileTokenService`. The default `HmacLocalFileTokenService` creates
-stateless tokens consisting of the file UUID and the expiry time, signed with HMAC-SHA256. This requires a secret key:
+stateless tokens consisting of the file UUID, the filename and the expiry time, signed with HMAC-SHA256. A token only
+grants access to the exact file URI it was issued for. This requires a secret key:
 
 ```yaml
 kiwi:
@@ -1070,6 +1077,21 @@ serving the same storage directory must use the same secret key. To use a differ
 The file URIs are absolute, based on the origin of the current HTTP request. Configure
 `kiwi.storage.local.file-server-origin` to upload files outside of HTTP requests, e.g. in scheduled jobs, and
 `kiwi.storage.local.force-scheme` if the application runs behind a TLS-terminating reverse proxy.
+
+Files are served from the application origin, so the controller never lets the browser render a file as an active
+document (e.g. an uploaded HTML or SVG file running scripts with the user's session):
+
+- The response uses the content type recorded on upload (`FileUpload.contentType`), not the filename extension. Files
+  stored by earlier framework versions have no recorded content type, their content type is derived from the
+  filename.
+- Only files with one of the `kiwi.storage.local.inline-media-types` are served with `Content-Disposition: inline`,
+  all other files are served as `attachment` (downloaded). The default list contains `image/png`, `image/jpeg`,
+  `image/gif`, `image/webp`, `image/avif`, `image/bmp` and `application/pdf`. Wildcard subtypes are supported, e.g.
+  `text/*`. Don't add `image/svg+xml` or `text/html`.
+- All responses carry `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
+
+For user-uploaded content, consider serving files from a separate origin (`file-server-origin`), so that files never
+share the origin, and thus the cookies, of the application.
 
 > Note: The file endpoint authorizes requests by the signed token, not by the user. If your Spring Security
 > configuration requires authentication for all requests, permit requests to `/file/storage/**`, so that signed URIs

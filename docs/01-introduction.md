@@ -268,8 +268,9 @@ dependencies {
     implementation("de.kiwi-framework:kiwi-audit-log:$kiwiVersion")
     // [Optional] MJML Module: Provides an MJML e-mail template renderer
     implementation("de.kiwi-framework:kiwi-mjml:$kiwiVersion")
-    // [Optional] Background-Tasks Module: Runs long-running tasks on workers
-    implementation("de.kiwi-framework:kiwi-background-tasks:$kiwiVersion")
+    // [Optional] Background-Tasks Module: Runs long-running tasks on workers. Requires a queue provider, messaging and
+    // its Liquibase changelog, see Chapter 10, "Setting up the Module", before adding it:
+    //implementation("de.kiwi-framework:kiwi-background-tasks:$kiwiVersion")
 
     // (5) Spring Boot starters
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
@@ -327,6 +328,10 @@ The Kiwi modules depend on each other transitively: `kiwi-framework`, `kiwi-stor
 `kiwi-api`, and `kiwi-mjml` includes `kiwi-framework`. Declaring `kiwi-api` explicitly makes clear that your code uses
 its interfaces, which is especially useful in application modules that don't include the other modules.
 
+The background-tasks module is commented out above: Once included, it is enabled and requires a queue provider, a
+messaging provider and its own Liquibase changelog, otherwise the application fails to start. Add it when you need
+it, following [Chapter 10: "Setting up the Module"](./10-background-tasks.md#setting-up-the-module).
+
 The `hibernate-processor` annotation processor generates the static JPA metamodel classes (e.g. `TodoItem_` for the
 `TodoItem` entity) that are used for type-safe criteria queries, filters and reports. Since Hibernate 7 it replaces the
 former `hibernate-jpamodelgen` artifact. The `spring-boot-configuration-processor` generates the metadata for your own
@@ -381,6 +386,8 @@ databaseChangeLog:
   - include: { file: "classpath:db/changelog/db.storage-master.xml" }
   # Kiwi Audit-Log migrations, if the audit-log module is included in the application
   - include: { file: "classpath:db/changelog/db.audit-log-master.xml" }
+  # Kiwi Background-Tasks migrations, once the background-tasks module is included (see Chapter 10)
+  #- include: { file: "classpath:db/changelog/db.background-tasks-master.xml" }
   ## (2) Application migrations, either directly or as file-includes
   #- include: { relativeToChangelogFile: true, file: "db.example-01.yaml" }
 ```

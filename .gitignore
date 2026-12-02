@@ -7,6 +7,9 @@ build/
 !**/src/test/**/build/
 /localFiles/
 
+### Internal, project-local plans (not tracked) ###
+/plans/
+
 ### IntelliJ IDEA ###
 .idea/modules.xml
 .idea/jarRepositories.xml

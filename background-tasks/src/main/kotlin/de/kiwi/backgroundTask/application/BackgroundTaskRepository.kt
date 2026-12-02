@@ -32,6 +32,7 @@ private const val REQUEST_CLASS_COUNT = $$"$$REPOSITORY_CLASS$RequestClassCount"
  * @see BackgroundTask.isStalled
  * @see BackgroundTaskRepository.countStalled
  */
+@Language("JPAQL", prefix = "select t from BackgroundTask t where ")
 private const val STALLED_CONDITION = """
     CASE t.status
         WHEN $TASK_STATUS.Created THEN (t.pendingSince < :stalledBefore)

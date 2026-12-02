@@ -14,13 +14,13 @@ interface LocalFileTokenService {
     /**
      * Generate a token granting access to the files identified by the given [fileUuid] for the given [duration].
      */
-    fun generateToken(fileUuid: UUID, duration: Duration): FileAccessToken
+    fun generateToken(fileUuid: UUID, filename: String, duration: Duration): FileAccessToken
 
     /**
      * Verify that the given [token] is valid, i.e. it is authentic, not expired and grants access
      * to the files identified by the given [fileUuid].
      */
-    fun verifyToken(token: String, fileUuid: UUID): Boolean
+    fun verifyToken(token: String, fileUuid: UUID, filename: String): Boolean
 
     data class FileAccessToken(val token: String, val expiresOn: Instant)
 }

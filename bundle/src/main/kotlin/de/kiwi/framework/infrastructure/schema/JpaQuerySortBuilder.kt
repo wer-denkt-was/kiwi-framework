@@ -29,10 +29,11 @@ internal class JpaQuerySortBuilder<E : Any>(
         val properties = parseProperties(order.property) ?: throw InvalidQuerySort(property)
 
         @Suppress("UNCHECKED_CAST")
-        root as Path<Any>
-        @Suppress("UNCHECKED_CAST")
-        schema as EntitySchema<Any>
-        val expression = parseExpression(root, schema, properties) ?: throw InvalidQuerySort(property)
+        val expression = parseExpression(
+            from = root as Path<Any>,
+            schema = schema as EntitySchema<Any>,
+            properties = properties,
+        ) ?: throw InvalidQuerySort(property)
 
         return when (order.direction) {
             Sort.Direction.ASC -> builder.asc(expression)
@@ -95,7 +96,7 @@ internal class JpaQuerySortBuilder<E : Any>(
 internal data class InvalidQuerySort(val expression: String) : DomainException(
     status = Status.BadRequest,
     code = "invalid-query-sort",
-    args = mapOf("expression" to expression)
+    args = mapOf("expression" to expression),
 ) {
     override val severity = Auditable.Severity.Disabled
 }

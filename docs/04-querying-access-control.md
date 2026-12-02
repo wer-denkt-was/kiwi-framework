@@ -1025,10 +1025,9 @@ class TodoListQueryService(
 Use `checkAuthorized(user)` to always apply the access control predicate regardless of admin status, or
 `adminOrCheckAuthorized(user)` to grant unrestricted access to admin users.
 
-Alternatively, the `findAllAuthorized` and `findOneAuthorized` methods of [
-`JpaAccessControlExecutor`](#jpaaccesscontrolexecutor)
-combine a `Specification` with an access control rule, and fall back to the currently authenticated user if no `user`
-is given.
+Alternatively, the `findAllAuthorized` and `findOneAuthorized` methods of
+[`JpaAccessControlExecutor`](#jpaaccesscontrolexecutor) combine a `Specification` with an access control rule,
+and fall back to the currently authenticated user if no `user` is given.
 
 ## Field Access Control
 
@@ -1143,6 +1142,35 @@ Like `AccessControl`, `FieldAccessControl` instances can be composed using logic
 - `FieldAccessControl.allOf(vararg rules)` — conjunction of multiple rules
 - `FieldAccessControl.anyOf(vararg rules)` — disjunction of multiple rules
 - `FieldAccessControl.permitAll<E>()` — always grants access (useful as a placeholder or default)
+
+### Filtering and Sorting Restricted Fields
+
+Field access control hides the *value* of a field, but filtering or sorting by the field would still disclose it: A
+client could narrow down a hidden `email` with repeated column filters (`?email:lt=m`, `?email:lt=g`, …), and sorting
+by it discloses the order of the values. Therefore, the generic entity endpoints reject column filters and sort
+parameters on fields restricted by `fieldAccessControl` with `400 Bad Request` (`field-query-restricted`, with the
+arguments `fieldName` and `operation`). This applies regardless of the user, also to users who may see the field. Sort
+paths are checked along every step, i.e. `_sort=locationUnit.name` is rejected if `locationUnit` or `name` is
+restricted. Columns of a restricted subtype are restricted as well.
+
+If a restriction doesn't protect the value itself (e.g. a field hidden for presentation reasons only), the schema can
+allow filtering, sorting or both by overriding `restrictedFieldQueryOperations(field)`:
+
+```kotlin
+object LocationOccupantSchema : EntitySchema<LocationOccupant>() {
+    // [...] fields and fieldAccessControl as above
+
+    override fun restrictedFieldQueryOperations(field: EntitySchemaField<LocationOccupant>) = when (field) {
+        name -> setOf(FieldQueryOperation.Filter, FieldQueryOperation.Sort)
+        else -> emptySet() // email and phoneNumber can neither be filtered nor sorted by
+    }
+}
+```
+
+Fields without a field access rule (`null` or `FieldAccessControl.permitAll()`) can always be filtered and sorted.
+The restriction only applies to the implicit column filters and the sort parameter of the generic endpoints. Filter
+properties of your own entity filter classes, the `defaultSort` of the schema, and sorts passed by application code
+are not restricted, as they are defined by the developer.
 
 ---
 

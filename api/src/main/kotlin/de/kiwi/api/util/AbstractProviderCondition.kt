@@ -21,7 +21,8 @@ import kotlin.reflect.cast
  * - If the property is not set, but the application declares a bean of the [providedBeanClass], the condition does
  *   not match, so the application's bean is used instead.
  * - Otherwise, the property is required: the condition fails with an [InvalidConfigurationPropertyValueException],
- *   aborting the startup.
+ *   aborting the startup. The exception message lists the provider values, the [providedBeanClass], and the
+ *   [setupHint], guiding the developer through setting up the module.
  *
  * The condition is evaluated when registering beans, so it only sees beans registered before, i.e. the beans of the
  * application when used in an autoconfiguration.
@@ -43,6 +44,12 @@ abstract class AbstractProviderCondition<E : Enum<E>, A : Annotation> : SpringBo
 
     /** Type of a bean the application may declare instead of setting the provider property, or `null` */
     protected abstract val providedBeanClass: KClass<*>?
+
+    /**
+     * Hint appended to the startup failure if the provider is missing, explaining how to set up (or disable) the
+     * module, e.g. other required configuration and the changelog to include
+     */
+    protected open val setupHint: String? = null
 
     override fun getConfigurationPhase() = ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
 
@@ -69,9 +76,10 @@ abstract class AbstractProviderCondition<E : Enum<E>, A : Annotation> : SpringBo
 
             else -> {
                 val oneOf = providerClass.java.enumConstants.joinToString(", ") { it.name }
-                val message = providedBeanClass
+                val required = providedBeanClass
                     ?.let { "$providerProperty is required, one of: $oneOf; or declare a ${it.java.name} bean" }
                     ?: "$providerProperty is required, one of: $oneOf"
+                val message = setupHint?.let { hint -> "$required. $hint" } ?: required
 
                 throw InvalidConfigurationPropertyValueException(providerProperty, null, message)
             }

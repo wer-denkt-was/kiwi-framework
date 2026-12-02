@@ -5,6 +5,7 @@ import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.CriteriaQuery
 import jakarta.persistence.criteria.Predicate
 import jakarta.persistence.criteria.Root
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -84,4 +85,35 @@ class AccessControlCompositionTest {
         assertSame(restricted, AccessControl.allOf(restrictedAccess, unrestrictedAccess).predicate())
         assertNull(AccessControl.allOf<Any>().predicate())
     }
+
+    @Test
+    fun sideEffectKeptOnComposition() {
+        // Regression: interface delegation forwarded `or`/`and` to the undecorated delegate, dropping the side effect.
+        // Side effects only apply to queries selecting the root entity, so use an entity query.
+        val entityRoot = mock<Root<Any>> { on { javaType } doReturn SideEffectEntity::class.java }
+        val entityQuery = mock<CriteriaQuery<SideEffectEntity>> {
+            on { resultType } doReturn SideEffectEntity::class.java
+            on { roots } doReturn setOf(entityRoot)
+        }
+        var applied = 0
+        val withSideEffect = restrictedAccess.withSideEffect { applied++ }
+
+        fun AccessControl<Any>.entityPredicate() =
+            checkAuthorized(UserDescriptor.SYSTEM).accessControlPredicate(entityRoot, entityQuery, builder)
+
+        assertSame(restricted, withSideEffect.entityPredicate())
+        assertEquals(1, applied)
+
+        assertSame(disjunction, (withSideEffect or otherAccess).entityPredicate())
+        assertEquals(2, applied)
+
+        assertSame(conjunction, (withSideEffect and otherAccess).entityPredicate())
+        assertEquals(3, applied)
+
+        // Not applied to other queries, e.g. the count query of a page
+        assertSame(restricted, withSideEffect.predicate(criteriaQuery))
+        assertEquals(3, applied)
+    }
+
+    private class SideEffectEntity
 }

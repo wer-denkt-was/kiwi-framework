@@ -43,6 +43,7 @@ class KiwiRouterFunctionConfig(
         paginationResolver: PaginationResolver,
         fieldsetValidationService: FieldsetValidationService,
         conversionService: ConversionService,
+        props: KiwiFrameworkProperties,
     ) = GenericEntityMethodHandler(
         commandQueryBus = commandQueryBus,
         entityTypeProvider = entityTypeProvider,
@@ -53,6 +54,7 @@ class KiwiRouterFunctionConfig(
         paginationResolver = paginationResolver,
         fieldsetValidationService = fieldsetValidationService,
         conversionService = conversionService,
+        dynamicFieldsets = props.web.dynamicFieldsets,
     )
 
     @Bean

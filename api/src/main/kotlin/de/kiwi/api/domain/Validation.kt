@@ -161,10 +161,18 @@ private fun <T> Validation<*>.derive(delegate: Validation<T>): Validation<T> {
     }
 }
 
+/**
+ * Validation associated with a [property].
+ *
+ * Implemented explicitly instead of using interface delegation (`by delegate`): Kotlin delegation also forwards the
+ * interface's default members ([Validation.invoke]) to the delegate, so a [ValidationFailed] would reference the
+ * delegate and lose the associated property.
+ */
 private class AssociatedValidation<T>(
     private val property: KProperty<*>?,
     private val delegate: Validation<T>,
-) : Validation<T> by delegate {
+) : Validation<T> {
+    override fun validate(value: T): Validation.Result<T> = delegate.validate(value)
     override fun associatedProperty() = property ?: delegate.associatedProperty()
 }
 

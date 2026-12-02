@@ -166,8 +166,8 @@ class S3FileStorageServiceTest {
         verifyBlocking(client, times(1)) { getObject(any(), any()) }
     }
 
-    private fun mockGetObjectClient(key: String, data: ByteArray) = mock<S3Client> {
-        on { it.getObject<Any?>(any(), any()) } doSuspendableAnswer {
+    private fun mockGetObjectClient(key: String, data: ByteArray) = mock<S3Client> { client ->
+        on { client.getObject<Any?>(any(), any()) } doSuspendableAnswer {
             val request = it.getArgument<GetObjectRequest>(0)
             val callback = it.getArgument<suspend (GetObjectResponse) -> Any>(1)
             assertEquals(key, request.key)
@@ -182,5 +182,6 @@ class S3FileStorageServiceTest {
     }
 }
 
-private fun String.toInputStream(charset: Charset = Charsets.UTF_8) =
-    ByteArrayInputStream(toByteArray(charset))
+private fun String.toInputStream(charset: Charset = Charsets.UTF_8): ByteArrayInputStream {
+    return ByteArrayInputStream(toByteArray(charset))
+}
