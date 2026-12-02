@@ -1,5 +1,6 @@
 package de.kiwi.backgroundTask.application
 
+import de.kiwi.api.application.repository.JpaAccessControlExecutor
 import de.kiwi.api.backgroundTask.BackgroundTaskStatus
 import de.kiwi.backgroundTask.domain.BackgroundTask
 import de.kiwi.backgroundTask.domain.BackgroundTaskId
@@ -7,6 +8,7 @@ import jakarta.persistence.LockModeType
 import org.intellij.lang.annotations.Language
 import org.springframework.data.domain.Pageable
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor
 import org.springframework.data.jpa.repository.Lock
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
@@ -46,7 +48,10 @@ private const val STALLED_CONDITION = """
  * executing the task are serialized.
  */
 @Repository
-interface BackgroundTaskRepository : JpaRepository<BackgroundTask, BackgroundTaskId> {
+interface BackgroundTaskRepository :
+    JpaRepository<BackgroundTask, BackgroundTaskId>,
+    JpaAccessControlExecutor<BackgroundTask, BackgroundTaskId>,
+    JpaSpecificationExecutor<BackgroundTask> {
 
     data class StatusCount(val status: BackgroundTaskStatus, val count: Long)
 

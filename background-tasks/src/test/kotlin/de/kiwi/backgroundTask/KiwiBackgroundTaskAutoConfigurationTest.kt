@@ -13,6 +13,7 @@ import de.kiwi.backgroundTask.application.BackgroundTaskWorkerLifecycle
 import de.kiwi.backgroundTask.application.messaging.BackgroundTaskMessaging
 import de.kiwi.backgroundTask.infrastructure.LocalBackgroundTaskQueue
 import de.kiwi.backgroundTask.infrastructure.TestBackgroundTaskMessaging
+import de.kiwi.framework.infrastructure.spring.KiwiJpaAccessControlAutoConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -52,6 +53,7 @@ class KiwiBackgroundTaskAutoConfigurationTest {
                 DataSourceAutoConfiguration::class.java,
                 HibernateJpaAutoConfiguration::class.java,
                 DataJpaRepositoriesAutoConfiguration::class.java,
+                KiwiJpaAccessControlAutoConfiguration::class.java,
                 TransactionAutoConfiguration::class.java,
                 KiwiBackgroundTaskPackagesAutoConfiguration::class.java,
                 KiwiBackgroundTaskAutoConfiguration::class.java,

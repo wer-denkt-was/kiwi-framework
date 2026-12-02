@@ -22,6 +22,7 @@ dependencies {
     kapt("org.hibernate.orm:hibernate-processor")
 
     // Testing
+    testImplementation(project(":bundle"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation(libs.mockito.kotlin)

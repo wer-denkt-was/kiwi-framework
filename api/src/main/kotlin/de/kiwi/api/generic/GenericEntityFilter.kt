@@ -427,7 +427,7 @@ abstract class GenericEntityFilter<E : Any> : Specification<E> {
         fun <E : Any, T> existsSubquery(existsFilter: CreateExistsFilter<E, T>) =
             CreateFilter<E, T> { value ->
                 specification { parentRoot ->
-                    val subquery = query.subquery(Int::class.java)
+                    val subquery = abstractQuery.subquery(Int::class.java)
                     val correlatedRoot = subquery.correlate(parentRoot)
 
                     subquery.select(literal(1))

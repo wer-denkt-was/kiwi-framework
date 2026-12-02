@@ -594,7 +594,9 @@ class GetTodoItemsHandler(
 ```
 
 The `where { ... }` function (`de.kiwi.api.util.where`) creates a `Specification` with the JPA `CriteriaBuilder` as
-receiver, so builder functions like `equal(...)` can be called directly.
+receiver, so builder functions like `equal(...)` can be called directly. For query-independent conditions,
+`predicate { from -> ... }` creates a `PredicateSpecification` the same way, see
+[Chapter 4: "QuerySchemaService"](./04-querying-access-control.md#queryschemaservice).
 
 > Note: The above example implementation is _manually_ implementing the query data-structures, entity handling, and
 > querying. The Kiwi-Server Framework offers generic base classes to simplify common CRUD (Create, Read, Update, Delete)

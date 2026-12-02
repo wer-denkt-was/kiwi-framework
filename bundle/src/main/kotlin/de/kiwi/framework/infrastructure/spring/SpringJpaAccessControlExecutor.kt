@@ -5,95 +5,58 @@ import de.kiwi.api.application.service.UserDescriptorProvider
 import de.kiwi.api.domain.AccessControl
 import de.kiwi.api.domain.UserDescriptor
 import jakarta.persistence.EntityManager
-import jakarta.persistence.NoResultException
-import jakarta.persistence.Parameter
-import jakarta.persistence.TypedQuery
-import jakarta.persistence.criteria.CriteriaBuilder
-import jakarta.persistence.criteria.CriteriaQuery
-import jakarta.persistence.criteria.Predicate
-import jakarta.persistence.criteria.Root
 import jakarta.persistence.metamodel.SingularAttribute
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
 import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Sort
+import org.springframework.data.jpa.domain.PredicateSpecification
 import org.springframework.data.jpa.domain.Specification
-import org.springframework.data.jpa.repository.query.QueryUtils
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor.SpecificationFluentQuery
+import org.springframework.data.jpa.repository.query.EscapeCharacter
 import org.springframework.data.jpa.repository.support.CrudMethodMetadata
 import org.springframework.data.jpa.repository.support.JpaEntityInformation
-import org.springframework.data.jpa.repository.support.JpaEntityInformationSupport
 import org.springframework.data.jpa.repository.support.JpaRepositoryConfigurationAware
-import org.springframework.data.jpa.support.PageableUtils
-import org.springframework.data.repository.core.RepositoryMethodContext
-import org.springframework.data.repository.core.support.RepositoryMetadataAccess
-import org.springframework.data.support.PageableExecutionUtils
+import org.springframework.data.jpa.repository.support.SimpleJpaRepository
+import org.springframework.data.projection.ProjectionFactory
 import java.util.*
-import kotlin.jvm.optionals.getOrNull
 
+/**
+ * Repository fragment implementing [JpaAccessControlExecutor] for a single repository,
+ * contributed by [JpaAccessControlExecutorContributor].
+ *
+ * The queries are executed by a [SimpleJpaRepository] of the repository's domain type, combining the given
+ * specification with the access-control specification. As a [JpaRepositoryConfigurationAware] fragment, it receives the
+ * repository configuration from Spring Data JPA, and passes it on to the [SimpleJpaRepository]: the [CrudMethodMetadata]
+ * (lock mode, query hints, entity graph and comment of the invoked repository method), the escape character, and the
+ * projection factory.
+ *
+ * This fragment is not a Spring bean, so it can't declare transactions itself: The repository proxy applies the
+ * `@Transactional(readOnly = true)` declared by the [JpaAccessControlExecutor] interface, using the repository's
+ * transaction manager.
+ */
 class SpringJpaAccessControlExecutor<T : Any, ID : Any>(
-    private val entityManager: EntityManager,
-    private val userDescriptorProvider: Optional<UserDescriptorProvider>,
-) : JpaAccessControlExecutor<T, ID>,
-    JpaRepositoryConfigurationAware,
-    RepositoryMetadataAccess {
+    entityInformation: JpaEntityInformation<T, ID>,
+    entityManager: EntityManager,
+    private val userDescriptorProvider: ObjectProvider<UserDescriptorProvider>,
+) : JpaAccessControlExecutor<T, ID>, JpaRepositoryConfigurationAware {
 
-    private var repositoryMetadata: CrudMethodMetadata? = null
+    private val repository = SimpleJpaRepository<T, ID>(entityInformation, entityManager)
+
+    /** Resolved on first use, so entities with an `@IdClass` can still use the methods not based on the ID */
+    @Suppress("UNCHECKED_CAST")
+    private val idAttribute by lazy { entityInformation.requiredIdAttribute as SingularAttribute<in T, ID> }
 
     override fun setRepositoryMethodMetadata(metadata: CrudMethodMetadata) {
-        repositoryMetadata = metadata
+        repository.setRepositoryMethodMetadata(metadata)
     }
 
-    override fun findAuthorized(
-        accessControl: AccessControl<T>,
-        user: UserDescriptor?,
-        allowAdmin: Boolean,
-    ): List<T> {
-        return findAuthorized(
-            sort = Sort.unsorted(),
-            accessControl = accessControl,
-            user = user,
-            allowAdmin = allowAdmin
-        )
+    override fun setEscapeCharacter(escapeCharacter: EscapeCharacter) {
+        repository.setEscapeCharacter(escapeCharacter)
     }
 
-    override fun findAuthorized(
-        sort: Sort,
-        accessControl: AccessControl<T>,
-        user: UserDescriptor?,
-        allowAdmin: Boolean,
-    ): List<T> {
-        val specification = accessControl.toSpecification(user, allowAdmin)
-        val query = createEntityQuery(specification, sort)
-        return query.toTypedQuery().resultList
-    }
-
-    override fun findAuthorized(
-        pageable: Pageable,
-        accessControl: AccessControl<T>,
-        user: UserDescriptor?,
-        allowAdmin: Boolean,
-    ): Page<T> {
-        val specification = accessControl.toSpecification(user, allowAdmin)
-        val entityQuery = createEntityQuery(specification, pageable.sort)
-        val typedQuery = entityQuery.toTypedQuery()
-        return if (pageable.isUnpaged) PageImpl(typedQuery.resultList)
-        else typedQuery.resultPage(pageable, specification)
-    }
-
-    override fun findAuthorizedByIds(
-        ids: Iterable<ID>,
-        accessControl: AccessControl<T>,
-        user: UserDescriptor?,
-        allowAdmin: Boolean,
-    ): List<T> {
-        val idList = ids.toList().ifEmpty { return emptyList() }
-        val idInListSpecification = ByIdInListSpecification()
-        val specification = idInListSpecification.and(accessControl.toSpecification(user, allowAdmin))
-
-        val query = createEntityQuery(specification, Sort.unsorted())
-        return query.toTypedQuery()
-            .setParameter(idInListSpecification.idParameter, idList)
-            .resultList
+    override fun setProjectionFactory(projectionFactory: ProjectionFactory) {
+        repository.setProjectionFactory(projectionFactory)
     }
 
     override fun findAuthorizedById(
@@ -102,15 +65,17 @@ class SpringJpaAccessControlExecutor<T : Any, ID : Any>(
         user: UserDescriptor?,
         allowAdmin: Boolean,
     ): Optional<T> {
-        val byIdSpecification = ByIdSpecification(id)
-        val specification = byIdSpecification.and(accessControl.toSpecification(user, allowAdmin))
-        val query = createEntityQuery(specification, Sort.unsorted())
+        return repository.findOne(byId(id).authorized(accessControl, user, allowAdmin))
+    }
 
-        return try {
-            Optional.of(query.toTypedQuery().singleResult)
-        } catch (_: NoResultException) {
-            Optional.empty()
-        }
+    override fun findAllAuthorizedById(
+        ids: Iterable<ID>,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): List<T> {
+        val idList = ids.toList().ifEmpty { return emptyList() }
+        return repository.findAll(byIds(idList).authorized(accessControl, user, allowAdmin))
     }
 
     override fun existsAuthorizedById(
@@ -119,132 +84,111 @@ class SpringJpaAccessControlExecutor<T : Any, ID : Any>(
         user: UserDescriptor?,
         allowAdmin: Boolean,
     ): Boolean {
-        val byIdSpecification = ByIdSpecification(id)
-        val specification = byIdSpecification.and(accessControl.toSpecification(user, allowAdmin))
+        return repository.exists(byId(id).authorized(accessControl, user, allowAdmin))
+    }
 
-        val builder = entityManager.criteriaBuilder
-        val query = builder.createQuery(Int::class.java)
-        query.fromDomainRootApplySpecification(specification)
-        query.select(builder.literal(1))
-        query.orderBy(emptyList()) // Remove irrelevant order-by clause that may have been added by the Specification
+    override fun findOneAuthorized(
+        specification: Specification<T>,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Optional<T> {
+        return repository.findOne(specification.authorized(accessControl, user, allowAdmin))
+    }
 
-        val resultCount = query.toTypedQuery()
-            .setMaxResults(1)
-            .resultList.size
+    override fun findAllAuthorized(
+        specification: Specification<T>,
+        sort: Sort,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): List<T> {
+        return repository.findAll(specification.authorized(accessControl, user, allowAdmin), sort)
+    }
 
-        return resultCount == 1
+    override fun findAllAuthorized(
+        specification: Specification<T>,
+        pageable: Pageable,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Page<T> {
+        return repository.findAll(specification.authorized(accessControl, user, allowAdmin), pageable)
+    }
+
+    override fun findAllAuthorized(
+        specification: Specification<T>,
+        countSpecification: Specification<T>,
+        pageable: Pageable,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Page<T> {
+        val accessSpecification = accessControl.toSpecification(user, allowAdmin)
+        val entitySpecification = specification.and(accessSpecification)
+        val countEntitySpecification =
+            if (specification === countSpecification) entitySpecification
+            else countSpecification.and(accessSpecification)
+        return repository.findAll(entitySpecification, countEntitySpecification, pageable)
     }
 
     override fun countAuthorized(
+        specification: Specification<T>,
         accessControl: AccessControl<T>,
         user: UserDescriptor?,
         allowAdmin: Boolean,
     ): Long {
-        val specification = accessControl.toSpecification(user, allowAdmin)
-        val countQuery = createCountQuery(specification)
-        return countQuery.toTypedQuery(forCount = true).resultTotalCount()
+        return repository.count(specification.authorized(accessControl, user, allowAdmin))
     }
 
-    private fun createEntityQuery(specification: Specification<T>, sort: Sort): CriteriaQuery<T> {
-        val builder = entityManager.criteriaBuilder
-        val query = builder.createQuery(domainEntityClass())
-        val root = query.fromDomainRootApplySpecification(specification)
-        query.select(root)
-        if (sort.isSorted) query.orderBy(QueryUtils.toOrders(sort, root, builder))
-        return query
+    override fun existsAuthorized(
+        specification: Specification<T>,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Boolean {
+        return repository.exists(specification.authorized(accessControl, user, allowAdmin))
     }
 
-    private fun createCountQuery(specification: Specification<T>): CriteriaQuery<Long> {
-        val builder = entityManager.criteriaBuilder
-        val query = builder.createQuery(Long::class.java)
-        val root = query.fromDomainRootApplySpecification(specification)
-        query.select(if (query.isDistinct) builder.countDistinct(root) else builder.count(root))
-        query.orderBy(emptyList()) // Remove irrelevant order-by clause that may have been added by the Specification
-        return query
+    override fun <R> findAuthorizedBy(
+        specification: Specification<T>,
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+        queryFunction: (SpecificationFluentQuery<T>) -> R,
+    ): R {
+        val authorizedSpecification = specification.authorized(accessControl, user, allowAdmin)
+        return repository.findBy(authorizedSpecification) { query -> queryFunction(query) }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun domainEntityClass(): Class<T> {
-        val context = RepositoryMethodContext.getContext()
-        return context.metadata.domainType as Class<T>
+    private fun PredicateSpecification<T>.authorized(
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Specification<T> = Specification.where(this).authorized(accessControl, user, allowAdmin)
+
+    private fun byId(id: ID) = PredicateSpecification<T> { from, builder ->
+        builder.equal(from.get(idAttribute), id)
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun domainEntityInfo(): JpaEntityInformation<T, ID> {
-        val entityClass = domainEntityClass()
-        val entityInfo = JpaEntityInformationSupport.getEntityInformation(entityClass, entityManager)
-        return entityInfo as JpaEntityInformation<T, ID>
+    private fun byIds(ids: Collection<ID>) = PredicateSpecification<T> { from, _ ->
+        from.get(idAttribute).`in`(ids)
     }
+
+    private fun Specification<T>.authorized(
+        accessControl: AccessControl<T>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Specification<T> = and(accessControl.toSpecification(user, allowAdmin))
 
     private fun AccessControl<T>.toSpecification(
         givenUser: UserDescriptor?,
         allowAdmin: Boolean,
     ): Specification<T> {
-        val actualUser = givenUser ?: currentProvidedUser() ?: UserDescriptor.ANONYMOUS
+        val actualUser = givenUser
+            ?: userDescriptorProvider.ifAvailable?.currentUser()
+            ?: UserDescriptor.ANONYMOUS
         return if (allowAdmin) adminOrCheckAuthorized(actualUser)
         else checkAuthorized(actualUser)
-    }
-
-    private fun currentProvidedUser(): UserDescriptor? {
-        val provider = userDescriptorProvider.getOrNull() ?: return null
-        return provider.currentUser()
-    }
-
-    private fun <R> CriteriaQuery<R>.fromDomainRootApplySpecification(specification: Specification<T>?): Root<T> {
-        val builder = entityManager.criteriaBuilder
-        val root = from(domainEntityClass())
-        specification?.toPredicate(root, this, builder)?.let { where(it) }
-        return root
-    }
-
-    private fun <R> CriteriaQuery<R>.toTypedQuery(forCount: Boolean = false): TypedQuery<R> {
-        val typedQuery = entityManager.createQuery(this)
-
-        repositoryMetadata?.let { metadata ->
-            metadata.lockModeType?.let { typedQuery.setLockMode(it) }
-            val hints = if (forCount) metadata.queryHintsForCount else metadata.queryHints
-            hints.withFetchGraphs(entityManager).forEach(typedQuery::setHint)
-        }
-
-        return typedQuery
-    }
-
-    private fun TypedQuery<T>.resultPage(
-        pageable: Pageable,
-        specification: Specification<T>,
-    ): Page<T> {
-        if (pageable.isPaged) {
-            firstResult = PageableUtils.getOffsetAsInteger(pageable)
-            maxResults = pageable.pageSize
-        }
-        return PageableExecutionUtils.getPage(resultList, pageable) {
-            createCountQuery(specification).toTypedQuery(forCount = true).resultTotalCount()
-        }
-    }
-
-    private fun TypedQuery<Long>.resultTotalCount(): Long {
-        val totals = resultList.ifEmpty { return 0L }
-        return totals.fold(0L) { sum, item -> sum + (item ?: 0) }
-    }
-
-    private inner class ByIdInListSpecification : Specification<T> {
-        lateinit var idParameter: Parameter<Collection<ID>>
-
-        @Suppress("UNCHECKED_CAST")
-        override fun toPredicate(root: Root<T>, query: CriteriaQuery<*>, builder: CriteriaBuilder): Predicate {
-            val entityInformation = domainEntityInfo()
-            val idAttribute = entityInformation.requiredIdAttribute as SingularAttribute<T, ID>
-            idParameter = builder.parameter(Collection::class.java as Class<Collection<ID>>)
-            return root[idAttribute].`in`(idParameter)
-        }
-    }
-
-    private inner class ByIdSpecification(private val id: ID) : Specification<T> {
-        @Suppress("UNCHECKED_CAST")
-        override fun toPredicate(root: Root<T>, query: CriteriaQuery<*>, builder: CriteriaBuilder): Predicate {
-            val entityInformation = domainEntityInfo()
-            val idAttribute = entityInformation.requiredIdAttribute as SingularAttribute<T, ID>
-            return builder.equal(root[idAttribute], id)
-        }
     }
 }

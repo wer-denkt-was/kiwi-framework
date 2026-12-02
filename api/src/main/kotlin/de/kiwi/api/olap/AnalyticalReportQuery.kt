@@ -489,7 +489,7 @@ abstract class AnalyticalReportQuery<E : Any> : Query<AnalyticalReport>(), Autho
             childSelectAndFilter: CriteriaSelectAndFilter<C, N>,
         ) = TypedSelector<E, N>(valueType.java) { parent ->
             @Suppress("UNCHECKED_CAST") val parentRoot = parent as Root<E>
-            val childQuery = query.subquery(valueType.java)
+            val childQuery = abstractQuery.subquery(valueType.java)
             val correlateParent = childQuery.correlate(parentRoot)
             val childJoin = when (attribute) {
                 is SetAttribute<E, C> -> correlateParent.join(attribute)

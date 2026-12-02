@@ -5,6 +5,7 @@ import de.kiwi.api.application.service.TransactionService
 import de.kiwi.auditlog.application.AuditLogRepository
 import de.kiwi.auditlog.domain.AuditLogEntry
 import de.kiwi.auditlog.infrastructure.KiwiAuditLoggerService
+import de.kiwi.framework.infrastructure.spring.KiwiJpaAccessControlAutoConfiguration
 import de.kiwi.testapp.OtherEntity
 import de.kiwi.testapp.OtherEntityRepository
 import jakarta.persistence.EntityManagerFactory
@@ -42,6 +43,7 @@ class KiwiAuditLogAutoConfigurationTest {
                 DataSourceAutoConfiguration::class.java,
                 HibernateJpaAutoConfiguration::class.java,
                 DataJpaRepositoriesAutoConfiguration::class.java,
+                KiwiJpaAccessControlAutoConfiguration::class.java,
                 TransactionAutoConfiguration::class.java,
                 JacksonAutoConfiguration::class.java,
                 KiwiAuditLogPackagesAutoConfiguration::class.java,

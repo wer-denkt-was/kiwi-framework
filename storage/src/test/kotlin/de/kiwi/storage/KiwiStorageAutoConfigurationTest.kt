@@ -2,6 +2,7 @@ package de.kiwi.storage
 
 import de.kiwi.api.application.service.ClockProvider
 import de.kiwi.api.application.service.FileStorageService
+import de.kiwi.framework.infrastructure.spring.KiwiJpaAccessControlAutoConfiguration
 import de.kiwi.storage.application.FileEntityRepository
 import de.kiwi.storage.application.FileEntityService
 import de.kiwi.storage.domain.FileEntity
@@ -59,6 +60,7 @@ class KiwiStorageAutoConfigurationTest {
         DataSourceAutoConfiguration::class.java,
         HibernateJpaAutoConfiguration::class.java,
         DataJpaRepositoriesAutoConfiguration::class.java,
+        KiwiJpaAccessControlAutoConfiguration::class.java,
         TransactionAutoConfiguration::class.java,
         KiwiStoragePackagesAutoConfiguration::class.java,
         KiwiStorageAutoConfiguration::class.java,

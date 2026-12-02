@@ -1,6 +1,7 @@
 package de.kiwi.api.domain
 
 import de.kiwi.api.util.CriteriaDsl
+import de.kiwi.api.util.selectsEntity
 import jakarta.persistence.criteria.*
 import jakarta.persistence.metamodel.SingularAttribute
 import org.springframework.data.jpa.domain.PredicateSpecification
@@ -91,7 +92,11 @@ fun interface AccessControl<E : Any> {
         if (user.isAdmin) accessControlUnrestricted()
         else checkAuthorized(user)
 
-    /** Compose this [AccessControl] instance with another using [Specification.or] disjunction */
+    /**
+     * Compose this [AccessControl] instance with another using [Specification.or] disjunction.
+     * An operand without restriction (a `null` predicate) is ignored, it does not grant unrestricted access,
+     * see [AccessControlSpecification.or].
+     */
     infix fun or(other: AccessControl<E>) = AccessControl { user ->
         checkAuthorized(user) or other.checkAuthorized(user)
     }
@@ -114,7 +119,9 @@ fun interface AccessControl<E : Any> {
 
     /**
      * Compose this [AccessControl] instance with a precondition [Specification] that can be satisfied
-     * to allow access instead of user authorization being checked, using [Specification.or] disjunction
+     * to allow access instead of user authorization being checked, using [Specification.or] disjunction.
+     * If the precondition returns a `null` predicate (no restriction), it is ignored and grants no access by itself,
+     * see [AccessControlSpecification.or].
      */
     infix fun or(specification: Specification<E>) = AccessControl { user ->
         specification.lift() or checkAuthorized(user)
@@ -133,6 +140,8 @@ fun interface AccessControl<E : Any> {
      * Compose this [AccessControl] instance with a query-independent precondition [PredicateSpecification]
      * that can be satisfied to allow access instead of user authorization being checked, using disjunction.
      * Unlike a plain [Specification], a [PredicateSpecification] can also be applied within access-control subqueries.
+     * If the precondition returns a `null` predicate (no restriction), it is ignored and grants no access by itself,
+     * see [AccessControlSpecification.or].
      */
     infix fun or(specification: PredicateSpecification<E>) = AccessControl { user ->
         specification.lift() or checkAuthorized(user)
@@ -190,9 +199,12 @@ fun interface AccessControl<E : Any> {
         }
 
         /**
-         * Combine multiple [AccessControl] instances using logical OR (disjunction)
-         * The resulting [AccessControl] grants access if any of the provided access-controls grant access,
-         * and unrestricted access if any of them grants unrestricted access (or if no controls are given).
+         * Combine multiple [AccessControl] instances using logical OR (disjunction).
+         * The resulting [AccessControl] grants access if any of the provided access-controls grant access.
+         *
+         * Controls without restriction (a `null` predicate) are ignored, see [AccessControlSpecification.or]:
+         * Access is only unrestricted if all given controls are unrestricted.
+         * If no controls are given, no access is granted at all.
          * @param controls The [AccessControl] instances to combine
          * @return An [AccessControl] instance representing the disjunction of all controls
          */
@@ -200,7 +212,7 @@ fun interface AccessControl<E : Any> {
             controls
                 .map { accessControl -> accessControl.checkAuthorized(user) }
                 .reduceOrNull { disjunction, specification -> disjunction or specification }
-                ?: accessControlUnrestricted()
+                ?: accessControlDenied()
         }
     }
 }
@@ -232,6 +244,10 @@ inline fun <reified P : Any, C : Any> AccessControl<P>.childAccess(
  * the given access-control predicate.
  * This side effect does not modify the [Predicate] returned from the [AccessControlSpecification.accessControlPredicate],
  * but can modify the given [Root], for example adding [Root.fetch] joins for eagerly loading associations.
+ *
+ * The side effect is only applied if the query selects the entities of the given [Root]
+ * (see [CriteriaDsl.isEntityQuery]). It is skipped for count-, exists-, projection- and tuple-queries
+ * (e.g. the count query of a page), and within subqueries, where fetch joins are not valid.
  *
  * @param effect Side effect block that is applied to the given [Root] before an access-control [Predicate] is created
  * @return An [AccessControl] instance derived from the receiver, with the additionally attached side effect
@@ -274,9 +290,9 @@ fun <E : BaseEntity<ID>, ID : EntityId> AccessControl<E>.filterByIdAuthorized(
     user: UserDescriptor,
     allowAdmin: Boolean = true,
 ): Specification<E> {
-    val byId = specificationWhere<E> { root -> equal(root[BaseEntity_.id][EntityId_.idValue], id.value) }
+    val byId = PredicateSpecification<E> { from, builder -> builder.equal(from[BaseEntity_.id][EntityId_.idValue], id.value) }
     val authorized = if (allowAdmin) adminOrCheckAuthorized(user) else checkAuthorized(user)
-    return byId.and(authorized)
+    return byId.lift().and(authorized)
 }
 
 /**
@@ -328,6 +344,8 @@ fun interface AccessControlSpecification<E : Any> : Specification<E> {
     fun accessControlPredicate(root: Root<E>, abstractQuery: AbstractQuery<*>, builder: CriteriaBuilder): Predicate?
 
     /**
+     * Negation of this specification. Unlike [Specification.not], the negation of a specification without restriction
+     * (a `null` predicate) grants no access at all, instead of remaining unrestricted.
      * @see Specification.not
      */
     operator fun not() = AccessControlSpecification { root, query, builder ->
@@ -336,6 +354,12 @@ fun interface AccessControlSpecification<E : Any> : Specification<E> {
     }
 
     /**
+     * Disjunction of this and the [other] specification.
+     *
+     * Like [Specification.or], an operand without restriction (a `null` predicate) is ignored (`x or null` is `x`),
+     * so a [Specification] following the common idiom to return `null` if a condition doesn't apply
+     * doesn't grant unrestricted access. Only if both operands are unrestricted, the result is unrestricted.
+     * To grant access to all entities within a disjunction, return [CriteriaBuilder.conjunction] instead of `null`.
      * @see Specification.or
      */
     override infix fun or(other: Specification<E>) = AccessControlSpecification { root, query, builder ->
@@ -354,7 +378,8 @@ fun interface AccessControlSpecification<E : Any> : Specification<E> {
     }
 
     /**
-     * @see Specification.or
+     * Disjunction of this and the [other] specification, ignoring an operand without restriction (a `null` predicate).
+     * @see or
      */
     override infix fun or(other: PredicateSpecification<E>) = AccessControlSpecification { root, query, builder ->
         val left = accessControlPredicate(root, query, builder)
@@ -458,6 +483,11 @@ private fun <E : Any> accessControlUnrestricted() = accessControlAlwaysNull as A
 
 private val accessControlAlwaysNull = AccessControlSpecification<Nothing> { _, _, _ -> null }
 
+@Suppress("UNCHECKED_CAST")
+private fun <E : Any> accessControlDenied() = accessControlAlwaysFalse as AccessControlSpecification<E>
+
+private val accessControlAlwaysFalse = AccessControlSpecification<Nothing> { _, _, builder -> builder.disjunction() }
+
 /** Conjunction of nullable predicates, where `null` is unrestricted: `x and null` is `x`. */
 private fun CriteriaBuilder.composeAnd(left: Predicate?, right: Predicate?): Predicate? = when {
     left == null -> right
@@ -465,9 +495,14 @@ private fun CriteriaBuilder.composeAnd(left: Predicate?, right: Predicate?): Pre
     else -> and(left, right)
 }
 
-/** Disjunction of nullable predicates, where `null` is unrestricted: `x or null` is unrestricted (`null`). */
+/**
+ * Disjunction of nullable predicates, where `null` is no operand: `x or null` is `x`, consistent with Spring Data.
+ * Treating `null` as unrestricted instead (`x or null` is `null`) would silently grant access to all entities
+ * if a precondition returns `null` to express "no condition".
+ */
 private fun CriteriaBuilder.composeOr(left: Predicate?, right: Predicate?): Predicate? = when {
-    left == null || right == null -> null
+    left == null -> right
+    right == null -> left
     else -> or(left, right)
 }
 
@@ -486,8 +521,10 @@ internal abstract class AccessControlWithSideEffect<E : Any>(
 
     private fun AccessControlSpecification<E>.withSideEffect() =
         AccessControlSpecification { root, abstractQuery, builder ->
-            val queryOrNull = abstractQuery as? CriteriaQuery<*>
-            applySideEffect(CriteriaDsl(builder, queryOrNull), root)
+            // Only apply side effects (e.g. fetch joins) to queries selecting the root entity
+            if (abstractQuery is CriteriaQuery<*> && abstractQuery.selectsEntity(root)) {
+                applySideEffect(CriteriaDsl(builder, abstractQuery), root)
+            }
             accessControlPredicate(root, abstractQuery, builder)
         }
 }

@@ -69,7 +69,22 @@ class OpenTodoItemsQueryHandler(
 
 The `where { root -> ... }` function from the `de.kiwi.api.util` package is a convenience function for creating
 Spring Data JPA `Specification`s, using a `CriteriaDsl` receiver which provides all functions of the JPA
-`CriteriaBuilder`.
+`CriteriaBuilder`. `CriteriaDsl.abstractQuery` is the query the predicate is created for, use it to create subqueries
+(`abstractQuery.subquery(...)`). `CriteriaDsl.isEntityQuery` is `true` if the query selects entities, and `false` for
+count-, exists- and projection queries, e.g. to add fetch joins only where they are valid.
+
+> Warning: `CriteriaDsl.query` is deprecated. It fails with an `IllegalStateException` if the specification is applied
+> within a subquery, e.g. as part of an access-control rule derived using `childAccess`, see
+> ["Specifications within access-control subqueries"](#specifications-within-access-control-subqueries).
+> Use `abstractQuery` to create subqueries, or `queryOrNull` for `CriteriaQuery`-specific functions.
+
+For leaf conditions that don't need the query, the `predicate { from -> ... }` function creates a query-independent
+Spring Data JPA `PredicateSpecification` with the `CriteriaBuilder` as receiver. A `PredicateSpecification` accepts any
+`From`, so it can be applied to queries, to subqueries, and to joins alike:
+
+```kotlin
+val openItems = predicate<TodoItem> { item -> equal(item[TodoItem_.status], TodoItemStatus.Open) }
+```
 
 > Note: Since Spring Data JPA 4, `Specification.toPredicate(root, query, builder)` receives a non-null `CriteriaQuery`
 > and may return a nullable `Predicate`. Kotlin implementations of `Specification` must declare the `query` parameter
@@ -152,9 +167,11 @@ class TodoItemFilter : GenericEntityFilter<TodoItem>() {
     var searchContent by filter(likeIgnoreCase(attribute(TodoItem_.content)) { "%$it%" })
 
     // Custom filter logic can be built using `where { root, value -> ... }`
-    var minOrder by filter<Int>(where { item, minOrder ->
-        greaterThanOrEqualTo(item[TodoItem_.order], minOrder)
-    })
+    var minOrder by filter<Int>(
+        where { item, minOrder ->
+            greaterThanOrEqualTo(item[TodoItem_.order], minOrder)
+        }
+    )
 }
 ```
 
@@ -424,8 +441,8 @@ The following functions are provided to create selectors:
 - `subquery(PluralAttribute<E, *, C>, ...)` selects an aggregated value of the children of a to-many relation in a
   correlated subquery, optionally filtered
 
-Selectors can be combined with each other, or with literals, if the appropriate type is selected, using arithmetic
-(`+`, `-`, `*`, `/`), string (`concat`) or logical (`not`, `and`, `or`) operators.
+Selectors can be combined with each other, or with literals, if the appropriate type is selected, using arithmetic (`+`,
+`-`, `*`, `/`), string (`concat`) or logical (`not`, `and`, `or`) operators.
 Selector expressions can be mapped using `.map { expr -> ... }` or combined with other selectors using
 `.combine(other) { left, right -> ... }`.
 
@@ -575,7 +592,8 @@ The available factory functions are:
 AccessControl rules can also be composed and combined with each other:
 
 - Instances of AccessControl can be combined using logical `and`, `or`, and `not` operators, or using the
-  `AccessControl.allOf(...)` and `AccessControl.anyOf(...)` functions.
+  `AccessControl.allOf(...)` and `AccessControl.anyOf(...)` functions. See
+  ["Unrestricted operands in compositions"](#unrestricted-operands-in-compositions) below.
 - An AccessControl can be combined with a precondition using the `and(...)` infix function, accepting a
   `PredicateSpecification<E>` or a `Specification<E>`. The precondition must be satisfied in addition to the access
   rule. For example, an entity may have a "locked" attribute which must be false in order to allow access.
@@ -586,7 +604,34 @@ AccessControl rules can also be composed and combined with each other:
 - `childAccess { child -> ... }` derives the access rule of a child entity from the rule of its parent entity,
   see ["Access Control in GenericEntityQuery"](#access-control-in-genericentityquery) below.
 - `withSideEffect { root -> ... }` derives a rule that additionally modifies the query root before the access-control
-  predicate is created, for example to add fetch joins.
+  predicate is created, for example to add fetch joins. The side effect is only applied to queries selecting the
+  entities (`CriteriaDsl.isEntityQuery`), and skipped for count-, exists- and projection queries (e.g. the count query
+  of a page), and within subqueries, where fetch joins are not valid.
+
+#### Unrestricted operands in compositions
+
+A rule or specification returning a `null` predicate has no restriction: on its own, it grants access to all entities.
+Within compositions, Kiwi follows the safer interpretation of "no condition":
+
+| Composition                                | Result                                          |
+|--------------------------------------------|-------------------------------------------------|
+| `x and <null>`, `AccessControl.allOf(...)` | `x`: the operand without restriction is ignored |
+| `x or <null>`, `AccessControl.anyOf(...)`  | `x`: the operand without restriction is ignored |
+| `<null> or <null>`                         | No restriction                                  |
+| `not <null>`                               | No access at all                                |
+| `AccessControl.anyOf()` without any rules  | No access at all                                |
+| `AccessControl.allOf()` without any rules  | No restriction                                  |
+
+In particular, an alternative condition added with `or(...)` never grants access to all entities by returning `null`,
+which is the common Spring Data idiom for "this condition doesn't apply":
+
+```kotlin
+val readTodoListOrPublic = readTodoList or Specification<TodoList> { list, _, builder ->
+    if (publicListsEnabled) builder.isTrue(list[TodoList_.public]) else null // null: only readTodoList applies
+}
+```
+
+To grant access to all entities within a disjunction, return `builder.conjunction()` (always true) instead of `null`.
 
 #### Specifications within access-control subqueries
 
@@ -608,8 +653,10 @@ Use one of the following, which can be applied to queries and subqueries alike:
 - A query-independent `PredicateSpecification`, passed directly to `AccessControl.and(...)`, `AccessControl.or(...)` or
   `AccessControl.ofPredicate { ... }`. Don't wrap it using `Specification.where(...)`, which returns a plain
   `Specification` again.
+- A specification created using `de.kiwi.api.util.predicate { from -> ... }`, which creates a `PredicateSpecification`.
 - A specification created using `de.kiwi.api.util.where { root -> ... }` or `AccessControl.where { root, user -> ... }`.
-  Within a subquery, `CriteriaDsl.queryOrNull` is `null`, and accessing `CriteriaDsl.query` fails.
+  Within a subquery, `CriteriaDsl.abstractQuery` is the subquery and `CriteriaDsl.queryOrNull` is `null`. Create
+  nested subqueries using `abstractQuery.subquery(...)`; the deprecated `CriteriaDsl.query` fails within subqueries.
 
 For example, extending a parent access rule with an alternative condition that remains valid for derived child access:
 
@@ -644,7 +691,7 @@ and the entity representing the currently authenticated user.
 In a relational SQL database, such a predicate can be expressed using a correlated subquery.
 For example, a query with relation-based access control could look like this:
 
-```sql
+```postgresql
 -- Root entity in query is "document"
 -- => Access control subqueries are correlated to outer query
 SELECT *
@@ -819,21 +866,79 @@ fragment, so no further configuration is required:
 @Repository
 interface TodoListRepository
     : JpaRepository<TodoList, TodoListId>,
-      JpaAccessControlExecutor<TodoList, TodoListId>
+    JpaAccessControlExecutor<TodoList, TodoListId>
 ```
 
-The `JpaAccessControlExecutor` interface provides access-controlled query methods:
+The implementation is contributed to each repository by the autoconfiguration
+`KiwiJpaAccessControlAutoConfiguration`, which `@DataJpaTest` imports as well. A test assembling its context from
+explicit auto-configurations (e.g. using an `ApplicationContextRunner`) has to include it, otherwise the repository
+fails to start with `No property 'findAllAuthorized' found`.
 
-- `findAuthorized(accessControl, user?, allowAdmin?)`: returns all entities accessible to the given user
-- `findAuthorized(sort, accessControl, user?, allowAdmin?)`: same with result ordering applied
-- `findAuthorized(pageable, accessControl, user?, allowAdmin?)`: same with pagination applied
-- `findAuthorizedByIds(ids, accessControl, user?, allowAdmin?)`: filters a list of IDs to only accessible entities
+The `JpaAccessControlExecutor` interface provides access-controlled query methods. Their names correspond to the
+methods of `JpaRepository` and `JpaSpecificationExecutor`, with `Authorized` inserted after the verb and before a
+`By...` suffix:
+
+- `findAllAuthorized(accessControl, user?, allowAdmin?)`: returns all entities accessible to the given user
+- `findAllAuthorized(sort, accessControl, user?, allowAdmin?)`: same with result ordering applied
+- `findAllAuthorized(pageable, accessControl, user?, allowAdmin?)`: same with pagination applied
 - `findAuthorizedById(id, accessControl, user?, allowAdmin?)`: finds a single entity by ID if accessible,
   returning `Optional.empty()` if not found or not accessible
+- `findAllAuthorizedById(ids, accessControl, user?, allowAdmin?)`: filters a list of IDs to only accessible entities
 - `existsAuthorizedById(id, accessControl, user?, allowAdmin?)`: returns `true` if the entity exists and is accessible
 - `countAuthorized(accessControl, user?, allowAdmin?)`: counts entities accessible to the given user
+- `findOneAuthorized(specification, accessControl, user?, allowAdmin?)`: finds a single entity matching the given
+  specification if accessible, returning `Optional.empty()` if none matches or is accessible, and throwing
+  `IncorrectResultSizeDataAccessException` if more than one accessible entity matches
+- `findAllAuthorized(specification, accessControl, user?, allowAdmin?)`: returns all entities matching the given
+  specification that are accessible to the given user
+- `findAllAuthorized(specification, sort, accessControl, user?, allowAdmin?)`: same with result ordering applied
+- `findAllAuthorized(specification, pageable, accessControl, user?, allowAdmin?)`: same with pagination applied
+- `findAllAuthorized(specification, countSpecification, pageable, accessControl, user?, allowAdmin?)`: same with
+  pagination applied, using a separate `countSpecification` for the total count query
+- `countAuthorized(specification, accessControl, user?, allowAdmin?)`: counts accessible entities matching the
+  specification
+- `existsAuthorized(specification, accessControl, user?, allowAdmin?)`: returns `true` if any accessible entity matches
+  the specification
+- `findAuthorizedBy(specification, accessControl, user?, allowAdmin?) { query -> ... }`: queries accessible entities
+  matching the specification using the fluent query API of Spring Data (`SpecificationFluentQuery`), supporting
+  projections (`as`, `project`), sorting, limits, paging, scrolling, streaming, counting and existence checks
 - Extension function `requireAuthorizedById(id, accessControl, user, allowAdmin?)`: like `findAuthorizedById`, but
   throws `AccessDenied` (HTTP status 403) if the entity is not found or not accessible
+
+The `findOneAuthorized`, `findAllAuthorized(specification, ...)`, `countAuthorized(specification, ...)`,
+`existsAuthorized` and `findAuthorizedBy` methods accept a `Specification` or a `PredicateSpecification`; the sorted and
+paged variants of `findAllAuthorized` accept a `Specification` only, use `Specification.where(predicateSpecification)`
+or `findAuthorizedBy` there. The methods combine the given specification with the access-control filter, so both
+conditions must be met. For paged queries, the access-control filter is applied to the total count query as well,
+including a separate `countSpecification`. Use the `countSpecification` variant if the specification contains fetch
+joins or other parts which can't be used within a count query.
+
+```kotlin
+// Names of the first 10 open TodoItems accessible to the user, using an interface projection
+val names: List<TodoItemName> = todoItemRepository.findAuthorizedBy(openItems, readTodoItem, user) { query ->
+    query.sortBy(Sort.by("order")).limit(10).`as`(TodoItemName::class.java).all()
+}
+```
+
+The queries are executed by Spring Data JPA (`SimpleJpaRepository`), using the repository's `EntityManager`, within a
+read-only transaction of the repository's transaction manager, unless called within an existing transaction.
+Annotations like `@Lock`, `@QueryHints`, `@EntityGraph` and `@Meta` are applied if the
+method is redeclared with the annotation in the repository interface. Call such a method with all arguments, since
+default arguments of Kotlin always invoke the method declared by `JpaAccessControlExecutor`:
+
+```kotlin
+interface TodoItemRepository : JpaRepository<TodoItem, TodoItemId>, JpaAccessControlExecutor<TodoItem, TodoItemId> {
+    @EntityGraph(attributePaths = ["todoList"])
+    override fun findAuthorizedById(
+        id: TodoItemId,
+        accessControl: AccessControl<TodoItem>,
+        user: UserDescriptor?,
+        allowAdmin: Boolean,
+    ): Optional<TodoItem>
+}
+```
+
+The `-ById` methods require an entity with a single ID attribute, like the `@EmbeddedId` of a `BaseEntity`.
 
 The `allowAdmin` parameter (default `true`) controls whether users with `UserDescriptor.isAdmin == true` bypass the
 access control filter and see all entities. If `user` is `null`, the `UserDescriptorProvider` bean of the current
@@ -859,6 +964,31 @@ class SomeTodoListThingy(
 }
 ```
 
+Example using `findAllAuthorized` with a `Specification` and pagination:
+
+```kotlin
+@Component
+class TodoListQueryService(
+    private val repository: TodoListRepository,
+) {
+    fun findAuthorizedByTitle(title: String, pageable: Pageable, user: UserDescriptor): Page<TodoList> {
+        val titleFilter = Specification<TodoList> { root, _, builder ->
+            val titleExpression = builder.lower(root[TodoList_.title])
+            val titlePattern = "%${title.lowercase()}%"
+            builder.like(titleExpression, titlePattern)
+        }
+
+        // Only lists matching the title filter AND accessible to the user are returned and counted
+        return repository.findAllAuthorized(
+            specification = titleFilter,
+            pageable = pageable,
+            accessControl = readTodoList,
+            user = user,
+        )
+    }
+}
+```
+
 #### Access Control with JpaSpecificationExecutor
 
 `AccessControl.checkAuthorized(user)` and `AccessControl.adminOrCheckAuthorized(user)` each return an
@@ -870,7 +1000,7 @@ combined with other `Specification` instances and passed to any Spring Data JPA 
 @Repository
 interface TodoListRepository
     : JpaRepository<TodoList, TodoListId>,
-      JpaSpecificationExecutor<TodoList>
+    JpaSpecificationExecutor<TodoList>
 ```
 
 ```kotlin
@@ -894,6 +1024,11 @@ class TodoListQueryService(
 
 Use `checkAuthorized(user)` to always apply the access control predicate regardless of admin status, or
 `adminOrCheckAuthorized(user)` to grant unrestricted access to admin users.
+
+Alternatively, the `findAllAuthorized` and `findOneAuthorized` methods of [
+`JpaAccessControlExecutor`](#jpaaccesscontrolexecutor)
+combine a `Specification` with an access control rule, and fall back to the currently authenticated user if no `user`
+is given.
 
 ## Field Access Control
 

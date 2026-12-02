@@ -10,6 +10,7 @@ import jakarta.persistence.metamodel.MapAttribute
 import jakarta.persistence.metamodel.SetAttribute
 import jakarta.persistence.metamodel.SingularAttribute
 import org.hibernate.query.sqm.tree.domain.SqmPath
+import org.springframework.data.jpa.domain.PredicateSpecification
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.data.repository.CrudRepository
 import org.springframework.util.ClassUtils
@@ -39,16 +40,41 @@ fun EntityManager.flushAndClear() {
 }
 
 /**
- * Convenience function for creating [Specification]s using the [CriteriaBuilder] as context.
+ * Convenience function for creating [Specification]s using a [CriteriaDsl] (extending [CriteriaBuilder]) as context.
  * The resulting specification is an [AccessControlSpecification], so it can also be applied within subqueries,
- * in which case [CriteriaDsl.queryOrNull] is `null`.
+ * in which case [CriteriaDsl.abstractQuery] is the enclosing subquery, and [CriteriaDsl.queryOrNull] is `null`.
+ * Use [CriteriaDsl.abstractQuery] to create subqueries, which works for queries and subqueries alike.
+ * @see predicate
  */
 fun <E : Any> where(filter: DslSpecification<E>): Specification<E> =
     AccessControlSpecification { from, abstractQuery, builder ->
-        CriteriaDsl(builder, abstractQuery as? CriteriaQuery<*>).filter(from)
+        CriteriaDsl(builder, abstractQuery).filter(from)
     }
 
+/**
+ * Specification function with a [CriteriaDsl] receiver, creating a [Predicate] for a query [Root].
+ * Returning `null` specifies no restriction.
+ * @see where
+ */
 typealias DslSpecification<E> = CriteriaDsl.(Root<E>) -> Predicate?
+
+/**
+ * Convenience function for creating query-independent [PredicateSpecification]s using the [CriteriaBuilder] as context.
+ *
+ * Use this for leaf conditions which don't need access to the query, e.g. to create subqueries:
+ * A [PredicateSpecification] can be applied to queries, subqueries (e.g. as part of an access control),
+ * and also to joined paths, because it accepts any [From] instead of a query [Root].
+ * @see where
+ */
+fun <E : Any> predicate(filter: DslPredicateSpecification<E>): PredicateSpecification<E> =
+    PredicateSpecification { from, builder -> builder.filter(from) }
+
+/**
+ * Predicate function with a [CriteriaBuilder] receiver, creating a [Predicate] for a [From] path,
+ * which may be a query [Root] or a [Join]. Returning `null` specifies no restriction.
+ * @see predicate
+ */
+typealias DslPredicateSpecification<E> = CriteriaBuilder.(From<*, E>) -> Predicate?
 
 private val hibernateSqmPathPresent =
     ClassUtils.isPresent("org.hibernate.query.sqm.tree.domain.SqmPath", null)
@@ -72,14 +98,54 @@ interface CriteriaBuilderWrapper : CriteriaBuilder {
 }
 
 /**
- * Convenience extension of [CriteriaBuilder] proving access to an associated [CriteriaQuery]
+ * Convenience extension of [CriteriaBuilder] providing access to the associated query.
+ *
+ * The query is an [AbstractQuery], which is either a top-level [CriteriaQuery],
+ * or a [Subquery] if the predicate is created within a subquery (e.g. as part of an access-control rule).
  */
 class CriteriaDsl(
     val builder: CriteriaBuilder,
-    val queryOrNull: CriteriaQuery<*>?,
+    /**
+     * The query the predicate is created for: either a top-level [CriteriaQuery], or a [Subquery].
+     * Use this to create subqueries using [AbstractQuery.subquery], or to access the query roots.
+     */
+    val abstractQuery: AbstractQuery<*>,
 ) : CriteriaBuilderWrapper, CriteriaBuilder by builder {
-    val query get() = checkNotNull(queryOrNull) { "Missing CriteriaQuery" }
+
+    /** The top-level [CriteriaQuery], or `null` if the predicate is created within a [Subquery] */
+    val queryOrNull: CriteriaQuery<*>?
+        get() = abstractQuery as? CriteriaQuery<*>
+
+    /**
+     * The top-level [CriteriaQuery], failing with an [IllegalStateException] if the predicate is created within a
+     * [Subquery], e.g. as part of an access-control rule derived using `childAccess`.
+     */
+    @Deprecated(
+        message = "Fails within subqueries, use abstractQuery (e.g. to create subqueries) or queryOrNull instead",
+        replaceWith = ReplaceWith("abstractQuery"),
+    )
+    val query: CriteriaQuery<*>
+        get() = checkNotNull(queryOrNull) { "Missing CriteriaQuery" }
+
+    /**
+     * `true` if the predicate is created for a top-level [CriteriaQuery] selecting the entities of one of its roots.
+     * `false` for count-, exists-, projection- and tuple-queries, and within [Subquery]s.
+     *
+     * Fetch joins ([From.fetch]) are only valid in entity queries, so check this before adding them:
+     * Spring Data JPA applies the same specification to the entity query and to the count query of a page.
+     */
+    val isEntityQuery: Boolean
+        get() = queryOrNull
+            ?.let { query -> query.roots.any { query.selectsEntity(it) } }
+            ?: false
+
     override fun unwrap() = builder
+}
+
+/** Check if this query selects the entity of the given [From] path, judging by the query result type */
+internal fun CriteriaQuery<*>.selectsEntity(from: From<*, *>): Boolean {
+    val rt: Class<*> = resultType ?: return false
+    return rt != Any::class.java && rt.isAssignableFrom(from.javaType)
 }
 
 /**
