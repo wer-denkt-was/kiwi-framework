@@ -224,6 +224,26 @@ class GenericBodyCommandTest {
     }
 
     @Test
+    fun bindInvalidDate() {
+        val exception = assertThrows<EntityBodyInvalid> {
+            CreatePublication().bind(
+                json(
+                    """{
+                      "discriminator": "magazine",
+                      "publisher": "$publisherId",
+                      "authors": [],
+                      "title": "The Title",
+                      "firstPublishedOn": "not a date"
+                    }""",
+                ),
+                objectMapper,
+            )
+        }
+        val error = exception.errors.single()
+        assertEquals("entity-field-invalid" to "firstPublishedOn", error.code to error.args["fieldName"])
+    }
+
+    @Test
     fun bindCreateMissingAndNull() {
         val exception = assertThrows<EntityBodyInvalid> {
             CreatePublication().bind(json("""{ "discriminator": "magazine", "title": null }"""), objectMapper)

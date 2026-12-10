@@ -11,7 +11,7 @@ class SpringUserDescriptorTest {
     private val user = User(
         "test@localhost",
         "this is not a password!",
-        setOf(SimpleGrantedAuthority("USER"), SimpleGrantedAuthority("AUDITOR")),
+        setOf(SimpleGrantedAuthority("ROLE_USER"), SimpleGrantedAuthority("ROLE_AUDITOR")),
     )
 
     @Test
@@ -37,6 +37,24 @@ class SpringUserDescriptorTest {
 
         // Authorities are kept as-is with an empty prefix
         assertEquals(setOf("ROLE_USER", "ROLE_ADMIN"), SpringUserDescriptor(springUser, rolePrefix = "").roles)
+    }
+
+    @Test
+    fun onlyPrefixedAuthoritiesAreRoles() {
+        // Bare authorities, and authorities of Spring Security's factors and OAuth2 scopes, aren't roles
+        val springUser = User.withUsername("user").password("-")
+            .authorities("ROLE_USER", "ADMIN", "FACTOR_PASSWORD", "SCOPE_read", "ROLE_")
+            .build()
+
+        val userDescriptor = SpringUserDescriptor(springUser)
+        assertEquals(setOf("USER"), userDescriptor.roles)
+        assertFalse(userDescriptor.isAdmin)
+
+        // All authorities are roles with an empty prefix
+        assertEquals(
+            setOf("ROLE_USER", "ADMIN", "FACTOR_PASSWORD", "SCOPE_read", "ROLE_"),
+            SpringUserDescriptor(springUser, rolePrefix = "").roles,
+        )
     }
 
     @Test

@@ -1,6 +1,7 @@
 package de.kiwi.framework.infrastructure.olap
 
 import de.kiwi.api.application.service.EntityTypeProvider
+import de.kiwi.framework.KiwiFrameworkProperties
 import de.kiwi.framework.application.olap.AnalyticalReportProvider
 import de.kiwi.framework.application.olap.AnalyticalReportQueryHandler
 import de.kiwi.framework.infrastructure.jpa.EntityTypeProviderConfiguration
@@ -23,10 +24,12 @@ class AnalyticalReportConfiguration {
     fun analyticalReportQueryHandler(
         conversionServiceProvider: ObjectProvider<ConversionService>,
         entityTypeProvider: EntityTypeProvider,
+        props: KiwiFrameworkProperties,
     ) = AnalyticalReportQueryHandler(
         // Non-web applications may not declare a ConversionService bean
         conversionService = conversionServiceProvider.getIfUnique { ApplicationConversionService.getSharedInstance() },
         entityTypeProvider = entityTypeProvider,
+        maxReportSize = props.analyticalReport.maxReportSize,
     )
 
     @Bean

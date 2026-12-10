@@ -9,7 +9,6 @@ import de.kiwi.backgroundTask.application.messaging.BackgroundTaskMessage
 import de.kiwi.backgroundTask.application.messaging.BackgroundTaskMessage.StatusChanged
 import de.kiwi.backgroundTask.domain.BackgroundTask
 import de.kiwi.backgroundTask.domain.BackgroundTaskId
-import de.kiwi.backgroundTask.domain.InvalidBackgroundTaskStatus
 import de.kiwi.backgroundTask.infrastructure.TestBackgroundTaskMessaging
 import de.kiwi.backgroundTask.infrastructure.actuate.BackgroundTaskEndpoint
 import de.kiwi.backgroundTask.infrastructure.actuate.BackgroundTaskStatsEndpoint
@@ -88,6 +87,9 @@ abstract class AbstractBackgroundTaskIntegrationTest {
 
     @Autowired
     lateinit var taskInvocations: TaskInvocations
+
+    @Autowired
+    lateinit var slowFailureCallbacks: SlowFailureCallbacks
 
 
     @Autowired
@@ -736,6 +738,23 @@ abstract class AbstractBackgroundTaskIntegrationTest {
     }
 
     @Test
+    fun cancelDuringFailureCallbackDoesNotInterruptClosingTheTask() {
+        val descriptor = backgroundTaskService.launch(SlowFailureTaskRequest(1), testUser)
+        val callback = slowFailureCallbacks.callbackFor(descriptor.taskHandle)
+        assertTrue(callback.entered.await(defaultTimeout.toMillis(), TimeUnit.MILLISECONDS))
+
+        // Cancel while the failure callback runs (the service closes the task as canceled right away):
+        // The thread is detached already, so it isn't interrupted, and closing the execution isn't interrupted either
+        backgroundTaskService.cancel(descriptor.taskHandle, testUser)
+        callback.released.set(true)
+
+        assertFalse(callback.interrupted.get(defaultTimeout.toMillis(), TimeUnit.MILLISECONDS))
+        awaitMessageForTasks<StatusChanged.Canceled>(descriptor)
+        assertStatusForTaskEntities(BackgroundTaskStatus.Canceled, descriptor)
+        assertEquals(listOf("handle", "onFailure"), taskInvocations.methodsFor(descriptor.taskHandle))
+    }
+
+    @Test
     fun staleLaunchOfCanceledTaskIsSkipped() {
         val descriptor = backgroundTaskService.launch(CooperativeTaskRequest(maxDurationMs = 30_000), testUser)
         awaitMessageForTasks<StatusChanged.Started>(descriptor)
@@ -1011,7 +1030,8 @@ abstract class AbstractBackgroundTaskIntegrationTest {
 
         val descriptor = backgroundTaskService.launch(ExampleTaskRequest(message = "Completed", delayMs = 0), testUser)
         awaitMessageForTasks<StatusChanged.Completed>(descriptor)
-        assertThrows<InvalidBackgroundTaskStatus> { backgroundTaskService.cancel(descriptor.taskHandle, testUser) }
+        // Canceling a closed task has no effect
+        assertFalse(backgroundTaskService.cancel(descriptor.taskHandle, testUser))
         assertStatusForTaskEntities(BackgroundTaskStatus.Completed, descriptor)
     }
 

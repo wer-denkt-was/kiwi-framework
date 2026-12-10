@@ -1,6 +1,7 @@
 package de.kiwi.api.domain
 
 import jakarta.persistence.Column
+import jakarta.persistence.Lob
 import org.springframework.core.annotation.AnnotationUtils
 import java.util.regex.Pattern
 import kotlin.reflect.KProperty
@@ -186,7 +187,7 @@ data class ValidationFailed(val validation: Validation<*>, val reason: String, v
         "associatedField" to validation.associatedProperty()?.name,
         "reason" to reason,
         "value" to value,
-    )
+    ),
 ) {
     override val severity = Auditable.Severity.Disabled
 }
@@ -217,11 +218,11 @@ data class ValidationFailed(val validation: Validation<*>, val reason: String, v
  */
 fun <T> KProperty<T>.validateColumn(): Validation<T> {
     // Look up column annotation, or pass through value if no annotation exists
-    val column = javaField?.let { field -> AnnotationUtils.findAnnotation(field, Column::class.java) }
-        ?: javaGetter?.let { method -> AnnotationUtils.findAnnotation(method, Column::class.java) }
+    val column = findJavaAnnotation<Column>()
         ?: return AssociatedValidation(property = this, delegate = Validation.alwaysValid())
 
-    val maxLength = columnMaxLength(column)
+    val isLob = findJavaAnnotation<Lob>() != null
+    val maxLength = if (isLob) null else columnMaxLength(column)
     val notNullable = !column.nullable || !returnType.isMarkedNullable
 
     // Validation depends on property type
@@ -234,7 +235,7 @@ fun <T> KProperty<T>.validateColumn(): Validation<T> {
             }
             // Check max string length of column
             is String -> {
-                if (value.length > maxLength) Validation.invalid("too-long")
+                if (maxLength != null && value.length > maxLength) Validation.invalid("too-long")
                 else Validation.valid<T>(value)
             }
             // Nothing else to check intrinsically
@@ -246,18 +247,46 @@ fun <T> KProperty<T>.validateColumn(): Validation<T> {
     return AssociatedValidation(property = this, validation)
 }
 
-private fun columnMaxLength(column: Column): Long = column
-    .columnDefinition
-    .takeIf { it.isNotBlank() }
-    ?.let { columnDefinitionLength(it) }
-    ?: column.length.toLong()
+private inline fun <reified A : Annotation> KProperty<*>.findJavaAnnotation(): A? {
+    return javaField?.let { field -> AnnotationUtils.findAnnotation(field, A::class.java) }
+        ?: javaGetter?.let { method -> AnnotationUtils.findAnnotation(method, A::class.java) }
+}
 
-private fun columnDefinitionLength(definition: String): Long? = when (definition.lowercase()) {
-    "tinytext" -> 0xFFL // 255 Byte, 1 byte length
-    "text", "blob" -> 0xFF_FFL // 64 KB, 2 byte length
-    "mediumtext", "mediumblob" -> 0xFF_FF_FFL // 16 MB, 3 byte length
-    "longtext", "longblob", "json" -> 0xFF_FF_FF_FFL // 4 GB, 4 byte length
-    else -> null
+/**
+ * Maximum length of a string column: the [Column.length], or the length of the declared [Column.columnDefinition].
+ * `null` (no length check) if the column definition isn't recognized, as the actual length is unknown then.
+ */
+private fun columnMaxLength(column: Column): Long? {
+    val definition = column.columnDefinition.takeIf { it.isNotBlank() }
+    return if (definition == null) column.length.toLong()
+    else columnDefinitionLength(definition)
+}
+
+/** Sized string types, e.g. `varchar(1000)` or `VARCHAR(64) NOT NULL` */
+private val sizedColumnDefinition = Regex(
+    pattern = """^\s*(?:n?varchar|n?char|character varying|character)\s*\(\s*(\d+)\s*\)""",
+    option = RegexOption.IGNORE_CASE,
+)
+
+/** Text types with an implicit length, e.g. `text` or `MEDIUMTEXT NOT NULL` */
+private val textColumnDefinition = Regex(
+    pattern = """^\s*(tinytext|text|mediumtext|longtext|tinyblob|blob|mediumblob|longblob|json|jsonb|clob)\b""",
+    option = RegexOption.IGNORE_CASE,
+)
+
+private fun columnDefinitionLength(definition: String): Long? {
+    sizedColumnDefinition.find(definition)?.let { match ->
+        return match.groupValues[1].toLong()
+    }
+    val textColumnMatch = textColumnDefinition.find(definition) ?: return null
+    val textType = textColumnMatch.groupValues[1].lowercase()
+    return when (textType) {
+        "tinytext", "tinyblob" -> 0xFFL // 255 Byte, 1 byte length
+        "text", "blob" -> 0xFF_FFL // 64 KB, 2 byte length
+        "mediumtext", "mediumblob" -> 0xFF_FF_FFL // 16 MB, 3 byte length
+        "longtext", "longblob", "json" -> 0xFF_FF_FF_FFL // 4 GB, 4 byte length
+        else -> null // e.g. PostgreSQL's unlimited jsonb or clob, or an unknown type
+    }
 }
 
 /**

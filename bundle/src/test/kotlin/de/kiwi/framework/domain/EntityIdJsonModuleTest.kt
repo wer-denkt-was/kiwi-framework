@@ -51,5 +51,9 @@ class EntityIdJsonModuleTest {
 
         val exception = assertThrows<DatabindException> { json.readValue<TestObject>(invalid) }
         println(exception.message)
+
+        // An empty ID is invalid, it was decoded as ID 0 before
+        val empty = """{ "first": "", "second": "" }"""
+        assertThrows<DatabindException> { json.readValue<TestObject>(empty) }
     }
 }

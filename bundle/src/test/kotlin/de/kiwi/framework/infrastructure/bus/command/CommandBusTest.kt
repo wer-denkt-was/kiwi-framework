@@ -15,6 +15,7 @@ import de.kiwi.framework.testUserDescriptor
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.*
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -77,6 +78,16 @@ class CommandBusTest {
                 allOf(instanceOf(SecondEvent::class.java), hasProperty("details", equalTo(2))),
             )
         )
+    }
+
+    @Test
+    fun ambiguousHandlersFail() {
+        commandBus.register(FirstCommandHandler())
+        commandBus.register(FirstCommandHandler())
+        val exception = assertThrows<IllegalStateException> {
+            commandBus.submit(FirstCommand(), testUserDescriptor(username = "test"))
+        }
+        assertTrue("Ambiguous CommandHandlers" in exception.message.orEmpty()) { exception.message }
     }
 
     @Test

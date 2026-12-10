@@ -437,6 +437,8 @@ interface AccessControlContext : CriteriaBuilder {
      *
      * If no join already exists in the parent query for the given root,
      * a new join exclusive to the correlated subquery will be created.
+     * Joins of the parent query with an `on` condition are never reused, as the condition restricts the joined rows
+     * (e.g. a `LEFT` join yields `null` for rows not matching it), which would change the access decision.
      */
     fun <X : Any, Y : Any> From<*, X>.crossCorrelatedJoin(
         attribute: SingularAttribute<X, Y>,

@@ -37,10 +37,10 @@ tasks.withType<Jar>().configureEach {
 }
 
 // Setup artifact signing using GPG signing keys
-signing {
-    val signingKey = providers.environmentVariable("GPG_SIGNING_KEY")
-    val signingPass = providers.environmentVariable("GPG_PASSPHRASE")
+private val signingKey = providers.environmentVariable("GPG_SIGNING_KEY")
+private val signingPass = providers.environmentVariable("GPG_PASSPHRASE")
 
+signing {
     if (signingKey.isPresent && signingPass.isPresent) {
         val publishing = extensions.getByType<PublishingExtension>()
         useInMemoryPgpKeys(signingKey.get(), signingPass.get())
@@ -135,6 +135,34 @@ afterEvaluate {
 
 private fun String.capitalized() = replaceFirstChar { it.uppercase() }
 
+// Maven Central rejects unsigned artifacts (only after uploading the bundle):
+// Fail building the bundle without the signing keys.
+// Publishing to the local Maven repository doesn't require signing.
+private val isSigningConfigured = signingKey.isPresent && signingPass.isPresent
+
+tasks.withType<PublishToMavenRepository>()
+    .matching { it.name.endsWith("To${mavenBundleName.capitalized()}Repository") }
+    .configureEach {
+        val signed = isSigningConfigured
+        doFirst {
+            check(signed) { "Maven Central bundles must be signed: Set GPG_SIGNING_KEY and GPG_PASSPHRASE" }
+        }
+    }
+
+// Refuse to publish artifacts with an invalid version, e.g. an unresolved placeholder of the Git versioning,
+// or the fallback version without any release tag. Bundles for Maven Central also require a release (candidate).
+private val publishedVersion = project.version.toString()
+private val isValidVersion = "$" !in publishedVersion && !publishedVersion.startsWith("0.0.0")
+private val isReleaseVersion = isValidVersion && !publishedVersion.endsWith("-SNAPSHOT")
+
+tasks.withType<AbstractPublishToMaven>().configureEach {
+    val version = publishedVersion
+    val valid = isValidVersion
+    doFirst {
+        check(valid) { "Invalid version '$version' for publishing, check the Git tags (release/*, rc/*)" }
+    }
+}
+
 // Create a ZIP-archive of the maven-bundle build directory,
 // which can be published using the Sonatype Central Publish Portal UI/API
 // https://central.sonatype.org/publish/publish-portal-upload/
@@ -146,6 +174,12 @@ tasks.register<Zip>("bundleMavenCentralArchive") {
     val mavenBundleRepository = "${mavenBundleName}Repository".capitalized()
     val publishTaskName = "publish${kiwiPublication}To${mavenBundleRepository}"
     dependsOn(tasks.named(publishTaskName))
+
+    val version = publishedVersion
+    val release = isReleaseVersion
+    doFirst {
+        check(release) { "Maven Central bundles require a release version, but the version is '$version'" }
+    }
 
     archiveFileName = "${project.name}-${project.version}-maven-bundle.zip"
     destinationDirectory = layout.buildDirectory.dir("distributions")

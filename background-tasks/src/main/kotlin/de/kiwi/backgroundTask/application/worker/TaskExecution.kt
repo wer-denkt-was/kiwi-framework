@@ -23,6 +23,7 @@ import java.time.Duration
 import java.util.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KFunction
 
@@ -137,7 +138,28 @@ internal class TaskExecution(
         interruptThread()
     }
 
-    /** Complete an execution that has been dropped from the executor without being started */
+    /** Set once the execution has been started, or dropped before starting it */
+    private val claimed = AtomicBoolean(false)
+
+    /**
+     * Claim this execution to drop it, if it hasn't been started (or dropped) yet: Then it won't be started anymore,
+     * and must be completed with [dropNotStarted]
+     */
+    fun claimNotStarted(): Boolean = claimed.compareAndSet(false, true)
+
+    /**
+     * Drop this execution if it hasn't been started yet, completing it with [ExecutionOutcome.Drained], as the queue
+     * redelivers the task to another worker
+     * @return `true` if the execution has been dropped
+     */
+    fun drainNotStarted(): Boolean {
+        if (!claimNotStarted()) return false
+        completion.complete(ExecutionOutcome.Drained)
+        onFinished(this)
+        return true
+    }
+
+    /** Complete an execution [claimed][claimNotStarted] after being dropped from the executor without being started */
     fun dropNotStarted(workerHandle: UUID) {
         completion.completeExceptionally(RejectedExecutionException("Worker [$workerHandle] has been shut down"))
         onFinished(this)
@@ -146,6 +168,9 @@ internal class TaskExecution(
     //#region Runs in worker ExecutorService thread
 
     override fun run() {
+        // Skip an execution that has been dropped before being started
+        if (!claimed.compareAndSet(false, true)) return
+
         // Assign currently executing thread at start of execution
         assignThread(Thread.currentThread())
 
@@ -286,20 +311,19 @@ internal class TaskExecution(
             // Thread.interrupted *must* be called first to clear the Thread interrupt flag.
             // If the Thread interrupt flag were set, cleanup operations using database sockets would fail!
             val interrupted = Thread.interrupted() || ex.isCausedByInterrupt()
+            detachThread()
             handleExecutionException(handler, context, ex, interrupted)
             return // halt execution, don't complete task
         } catch (err: Error) {
             // Errors bypass the handler's failure callback, but must still close the task if possible
+            detachThread()
             if (err !is VirtualMachineError) closeFailed(context, err, failureResult = null)
             throw err
         }
 
-        // The handler completed successfully: Detach the thread, so a cancellation or abort requested from now on
-        // (e.g. by a worker shutdown) doesn't interrupt closing the task, then clear an interrupt requested while the
-        // handler returned, as closing the task requires (interruptible) database I/O.
+        // The handler completed successfully: Close the task with the thread detached.
         // Exceptions closing the task are not handler failures: They propagate, leaving the task to its lease.
-        assignThread(null)
-        Thread.interrupted()
+        detachThread()
         closeCompleted(context, handlerResult)
     }
 
@@ -537,6 +561,16 @@ internal class TaskExecution(
 
     private fun assignThread(thread: Thread?) {
         synchronized(threadLock) { this.thread = thread }
+    }
+
+    /**
+     * Detach the thread once the handler returned or threw, so a cancellation or abort requested from now on (e.g. by
+     * a worker shutdown) doesn't interrupt the handler's callbacks and closing the task, then clear an interrupt
+     * requested in the meantime, as closing the task requires (interruptible) database I/O.
+     */
+    private fun detachThread() {
+        assignThread(null)
+        Thread.interrupted()
     }
 
     private fun interruptThread() {

@@ -1,0 +1,18 @@
+databaseChangeLog:
+  # Index for the stalled-task and pending-task queries (backgroundTasks/backgroundTaskStats management endpoints),
+  # replacing the index on the status only, which is covered by its first column
+  - changeSet:
+      id: background-task-status-pending-since-index
+      author: dahmen
+      changes:
+        - createIndex:
+            tableName: kiwi_background_task
+            indexName: idx_kiwi_background_task_status_pending_since
+            columns:
+              - column:
+                  name: status
+              - column:
+                  name: pending_since
+        - dropIndex:
+            tableName: kiwi_background_task
+            indexName: idx_kiwi_background_task_status

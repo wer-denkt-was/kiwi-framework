@@ -33,6 +33,21 @@ patch releases may add features.
 - Startup failures name the required setup steps if the storage, background-task queue or messaging provider of an
   included module isn't configured, and a failure analyzer explains a missing Kiwi table with the Liquibase
   changelog to include.
+- `TransactionUtils.beforeCommit`, `afterCommit` and `afterRollback` (`kiwi-api`), running an action in the respective
+  phase of the current transaction.
+- Property `kiwi.analytical-report.max-report-size` (default `10000` rows) and the `truncated` flag of
+  `AnalyticalReport`.
+- Property `kiwi.mail.mjml.compile-timeout` (default `10s`): longer MJML compilations are interrupted and fail.
+- Background tasks: category property `kiwi.background-task.categories.<name>.consumer-timeout`, declared as the
+  RabbitMQ queue argument `x-consumer-timeout`, for tasks running longer than the broker's delivery acknowledgement
+  timeout (30 minutes by default).
+- Background tasks: `BackgroundTaskQueue.redeliversUnfinishedTasks`, `BackgroundTaskWorker.shutdown(timeout,
+  drainNotStarted)` and `ExecutionOutcome.Drained`, see "Changed".
+- Liquibase changelogs `db.background-tasks-1.5.2.yaml` (index on `(status, pending_since)`) and
+  `db.audit-log-1.5.2.xml` (indexes on `(occurred_on)` and `(user_id, occurred_on)`), included by the modules'
+  master changelogs.
+- Error codes `page-out-of-range` (a page starting beyond `Int.MAX_VALUE` items) and `invalid-report-slice` (a report
+  slice parameter that isn't JSON), both `400 Bad Request`.
 
 ### Changed
 
@@ -50,6 +65,43 @@ patch releases may add features.
   earlier versions are rejected (`403 Forbidden`) and must be signed again.
 - Documentation, chapter 1: the project setup starts without the optional `kiwi-background-tasks` module, which is
   set up as described in chapter 10.
+- **Breaking**: `kiwi.storage.s3.public-object-mode` defaults to `Bucket`, storing public files in a separate bucket
+  (`<bucket><public-object-bucket-suffix>`, validated or created at startup), as AWS S3 buckets created since April
+  2023 reject public-read object ACLs. Set `Acl` to keep the previous behavior.
+- **Breaking**: JavaMail is an optional dependency of `kiwi-framework`: applications sending e-mails must declare
+  `spring-boot-starter-mail`. Without it, e-mails aren't sent, which is logged as a warning at startup unless
+  `kiwi.mail.enabled=false`. The MJML JavaScript engine isn't started with `kiwi.mail.enabled=false` either.
+- **Breaking**: only granted authorities with the role prefix (`kiwi.security.role-prefix`, `ROLE_` by default) are
+  roles of a `UserDescriptor`; bare authorities (e.g. `ADMIN`) and Spring Security's `FACTOR_*` and `SCOPE_*`
+  authorities aren't. With an empty prefix, all authorities still are roles.
+- **Breaking**: `QuerySchemaService.findOne` throws `IncorrectResultSizeDataAccessException` if more than one entity
+  matches the specification, instead of returning an arbitrary one.
+- **Breaking**: commands and queries matched by several handlers fail with an `IllegalStateException`, instead of
+  being handled by the first registered one. Several analytical report query classes for the same entity type fail the
+  startup, like schemas, fieldsets, filters and generic commands.
+- **Breaking** for the background-task module API: `BackgroundTaskService.cancel` returns `false` for a closed task
+  (e.g. completed concurrently), instead of throwing `InvalidBackgroundTaskStatus` (500).
+- Background tasks: when a worker shuts down with the RabbitMQ queue, tasks it hasn't started yet are left to other
+  workers (the broker redelivers them), instead of being started or failed as rejected.
+- Storage: Spring Web MVC is an optional dependency of `kiwi-storage`; the local storage provider requires it, and
+  fails the startup without it. `kiwi-audit-log` doesn't depend on Spring Web MVC anymore, and `kiwi-mjml` not on
+  `js-scriptengine` (which registered a JSR-223 script engine).
+- `kiwi-storage`, `kiwi-audit-log` and `kiwi-background-tasks` declare their runtime dependency on `kiwi-framework`,
+  which implements the `JpaAccessControlExecutor` of their repositories.
+- Command handlers, query handlers and event subscribers are registered with the buses after all singletons have been
+  instantiated, so they can depend on the buses (e.g. a subscriber submitting a command).
+- Analytical reports have at most `kiwi.analytical-report.max-report-size` rows; further rows are left out, and the
+  report is marked `truncated`.
+- The in-memory fieldset extraction (e.g. of audit-log details) includes fields denied by field access control as
+  `null` (to-many relations as empty lists), like the query engine.
+- `validateColumn` (also applied to generic command bodies) has no length limit for `@Lob` strings, and reads the
+  length from column definitions like `varchar(1000)` or `TEXT NOT NULL`, instead of assuming 255.
+- The details of `FileCreated` and `FileDeleted` events don't contain the file URI, which contains the whole file
+  content with the `DataUri` provider.
+- A Snowflake machine ID derived from the hostname is logged as a warning: several instances may get the same machine
+  ID, and generate duplicate IDs. Set a machine ID per instance, see the appendix.
+- Build: commits after a release (candidate) tag are versioned as snapshots (e.g. `1.5.1-44-SNAPSHOT`); publishing
+  fails for unresolved versions, Maven Central bundles require a release version and signing keys.
 
 ### Deprecated
 
@@ -57,6 +109,7 @@ patch releases may add features.
   `findAllAuthorizedById(…)`.
 - `CriteriaDsl.query`, which fails within subqueries; use `abstractQuery` (e.g. to create subqueries) or
   `queryOrNull`.
+- `kiwi.storage.s3.public-object-mode: Acl`, logging a warning at startup; use a separate public `Bucket`.
 
 ### Fixed
 
@@ -69,6 +122,22 @@ patch releases may add features.
   during a graceful shutdown) ran the handler a second time, concurrently. It is skipped with a warning now.
 - Background tasks, local queue: duplicate deliveries of a task replaced its worker assignment, so canceling the
   task only took effect at the next supervisor sync.
+- Background tasks: a cancellation or worker shutdown while `onFailure`/`onCancel` ran interrupted closing the task:
+  it stayed `Running` without lease renewal, and a requested retry was lost.
+- Storage: the data of a deleted file was removed before the transaction committed (lost if it was rolled back), and
+  uploaded data was orphaned if the transaction creating the file entity was rolled back.
+- Storage: the SHA-256 checksum of S3 downloads was always empty.
+- Storage: data URIs failed for content types with parameters (500), a `,` corrupted decoding.
+- OLAP: `averageWhere` counted rows not matching the filter as 0, `minWhere`/`maxWhere` failed building the query;
+  `min`, `max`, `minWhere` and `maxWhere` are generic over the number type.
+- Client input causing internal errors (500) is rejected with `400 Bad Request`: unparseable values in bodies
+  (`entity-field-invalid`) and column filters (`column-filter-conversion-failed`), e.g. an invalid date, pages
+  beyond the largest supported offset (`page-out-of-range`), and report slices that aren't JSON
+  (`invalid-report-slice`, instead of disclosing the parser message).
+- Snowflake IDs could repeat when the system clock stepped back (e.g. an NTP correction): timestamps never decrease
+  now.
+- Empty strings and strings with non-ASCII characters were accepted as Base32 entity IDs (aliasing other IDs).
+- Background tasks: the stalled-task and pending-task queries couldn't use an index.
 
 ### Security
 
@@ -87,6 +156,15 @@ patch releases may add features.
   rejected with `400 Bad Request` (`field-query-restricted`) unless the schema allows them via
   `restrictedFieldQueryOperations`. **Breaking** for clients filtering or sorting by such fields.
 - Signed tokens of the local file storage are bound to the filename, not only the file UUID.
+- Access rules joining with `crossCorrelatedJoin` reused a join of the caller's query with an `on` condition, which
+  could grant access the rule doesn't grant on its own (e.g. a `LEFT` join yielding `null` relations). Such joins are
+  not reused anymore.
+- Local file storage: filenames that aren't a single path segment, or start with the reserved metafile prefix `.__`,
+  are denied, and uploaded names with the prefix are escaped (an upload named `.__public__.report.pdf` made the
+  sibling `report.pdf` public).
+- A management password that isn't a BCrypt hash was included in plaintext in the startup failure message.
+- The console audit logger (`kiwi.audit-log.console=true`) logged events with the severity `Disabled`, including client
+  input such as the rejected value of a failed validation (e.g. a password).
 
 ## [1.5.1] - 2026-11-13
 

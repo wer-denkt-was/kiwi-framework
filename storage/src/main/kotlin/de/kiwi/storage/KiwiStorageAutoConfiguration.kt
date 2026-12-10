@@ -25,6 +25,8 @@ import jakarta.servlet.ServletContext
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication
@@ -37,6 +39,9 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
 import org.springframework.http.MediaType
 import java.util.*
+
+/** Spring Web MVC class required by the local storage provider */
+private const val SERVLET_URI_BUILDER_CLASS = "org.springframework.web.servlet.support.ServletUriComponentsBuilder"
 
 /**
  * Autoconfiguration of the Kiwi file storage, providing the [FileEntity] and a [FileStorageService]
@@ -68,6 +73,7 @@ class KiwiStorageAutoConfiguration(
      */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnStorageProvider(StorageProvider.Local)
+    @ConditionalOnClass(name = [SERVLET_URI_BUILDER_CLASS])
     internal class LocalFileStorageConfiguration(private val props: KiwiStorageProperties) {
 
         @Bean
@@ -100,6 +106,19 @@ class KiwiStorageAutoConfiguration(
         fun localFileController(localFileStorageService: LocalFileStorageService): LocalFileController {
             val inlineMediaTypes = props.local.inlineMediaTypes.map { MediaType.parseMediaType(it) }
             return LocalFileController(localFileStorageService, inlineMediaTypes.toSet())
+        }
+    }
+
+    /** Fails the startup if the local provider is configured, but Spring Web MVC (an optional dependency) is missing */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnStorageProvider(StorageProvider.Local)
+    @ConditionalOnMissingClass(SERVLET_URI_BUILDER_CLASS)
+    internal class LocalFileStorageMissingWebMvcConfiguration {
+        init {
+            throw IllegalStateException(
+                "The local storage provider (kiwi.storage.provider=local) serves the files using Spring Web MVC: " +
+                    "Add spring-boot-starter-webmvc to the application's dependencies",
+            )
         }
     }
 

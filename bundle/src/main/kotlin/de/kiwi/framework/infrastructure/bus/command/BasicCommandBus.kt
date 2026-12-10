@@ -29,7 +29,16 @@ class BasicCommandBus(
         return typedHandler.handle(command, user)
     }
 
-    private fun findHandler(command: Command<*>): CommandHandler<*, *> = handlers
-        .find { it.canHandle(command) }
-        ?: throw AssertionError("Missing CommandHandler for ${command.javaClass.name}")
+    /** Find the single handler of the command, failing if there is none, or several handlers match it */
+    private fun findHandler(command: Command<*>): CommandHandler<*, *> {
+        val matchingHandlers = handlers.filter { it.canHandle(command) }
+        return when (matchingHandlers.size) {
+            0 -> throw AssertionError("Missing CommandHandler for ${command.javaClass.name}")
+            1 -> matchingHandlers.single()
+            else -> throw IllegalStateException(
+                "Ambiguous CommandHandlers for ${command.javaClass.name}: " +
+                    matchingHandlers.joinToString { it.javaClass.name },
+            )
+        }
+    }
 }

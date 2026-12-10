@@ -24,6 +24,7 @@ import org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoCo
 import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
 import org.springframework.boot.persistence.autoconfigure.EntityScan
+import org.springframework.boot.test.context.FilteredClassLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner
 import org.springframework.boot.transaction.autoconfigure.TransactionAutoConfiguration
@@ -197,6 +198,22 @@ class KiwiStorageAutoConfigurationTest {
                 assertThat(context).hasSingleBean(LocalFileStorageService::class.java)
                 assertThat(context).hasSingleBean(LocalFileTokenService::class.java)
                 assertThat(context).hasSingleBean(LocalFileController::class.java)
+            }
+    }
+
+    @Test
+    fun localProviderRequiresSpringWebMvc() {
+        contextRunner
+            .withClassLoader(FilteredClassLoader("org.springframework.web.servlet"))
+            .withUserConfiguration(DefaultPackagesApplication::class.java)
+            .withPropertyValues(
+                "kiwi.storage.provider=local",
+                "kiwi.storage.local.parent-directory=$storageDirectory",
+                "kiwi.storage.local.token.secret-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            )
+            .run { context ->
+                assertThat(context).hasFailed()
+                assertThat(context.startupFailure).rootCause().hasMessageContaining("spring-boot-starter-webmvc")
             }
     }
 

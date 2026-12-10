@@ -12,6 +12,9 @@ private val ENCODE_TABLE = charArrayOf(
     'g', 'h', 'j', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 't', 'u', 'v', 'w', 'x', 'y', // 10-1F
 )
 
+/** Highest ASCII character code, characters above are not valid in Base32 IDs */
+private const val MAX_ASCII = 0x7F
+
 // 5-bit decoding table
 private val DECODE_TABLE = byteArrayOf(
     /* --- ASCII Table ---
@@ -92,14 +95,14 @@ class Base32Id(
 
     fun decode(string: String): Long {
         val value = string.padStart(length, '0').turn()
-        if (value.length != length) {
+        if (string.isEmpty() || value.length != length) {
             throw InvalidBase32Decode(string)
         }
 
         var result = 0L
         for (i in 0..<length) {
             val char = value[length - i - 1]
-            val byte = DECODE_TABLE[char.code and 0xFF]
+            val byte = if (char.code > MAX_ASCII) -1 else DECODE_TABLE[char.code]
             if (byte < 0) {
                 throw InvalidBase32Decode(string)
             }
@@ -108,15 +111,17 @@ class Base32Id(
         return result
     }
 
+    /** `true` if the [string] is a non-empty, valid Base32 ID of ASCII characters */
     fun isValid(string: String): Boolean {
         val value = string.turn().padStart(length, '0')
-        if (value.length != length) {
+        if (string.isEmpty() || value.length != length) {
             return false
         }
 
         for (i in 0..<length) {
             val char = value[length - i - 1]
-            val byte = DECODE_TABLE[char.code and 0xFF]
+            // Non-ASCII characters are invalid, instead of aliasing ASCII characters by their lower 8 bits
+            val byte = if (char.code > MAX_ASCII) -1 else DECODE_TABLE[char.code]
             if (byte < 0) {
                 return false
             }

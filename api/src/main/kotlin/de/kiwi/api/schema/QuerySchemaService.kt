@@ -18,6 +18,7 @@ interface QuerySchemaService {
     /**
      * Find at most one entity matching the given [Specification].
      * The data of the entity is represented according to the given [Fieldset] as a [JsonNode].
+     * @throws org.springframework.dao.IncorrectResultSizeDataAccessException if more than one entity matches
      */
     fun <E : Any> findOne(
         fieldset: Fieldset<E>,
@@ -34,6 +35,7 @@ interface QuerySchemaService {
      * Find at most one entity matching the given [Specification].
      * The data of the entity is represented according to the given [Fieldset],
      * serialized using the given [FieldsetSerializer].
+     * @throws org.springframework.dao.IncorrectResultSizeDataAccessException if more than one entity matches
      */
     fun <E : Any, N> findOne(
         fieldset: Fieldset<E>,

@@ -166,7 +166,7 @@ Prefix `kiwi.security`:
 
 | Property      | Type   | Default | Description                                                                        |
 |---------------|--------|---------|------------------------------------------------------------------------------------|
-| `role-prefix` | String | `ROLE_` | Prefix removed from granted authorities to get the user's roles, empty to keep all |
+| `role-prefix` | String | `ROLE_` | Prefix of granted authorities that are roles (removed), empty for all authorities  |
 
 #### Transactions
 
@@ -217,17 +217,28 @@ Prefix `kiwi.pagination`:
 
 The pagination properties apply to the Kiwi endpoints and to `Pageable` controller parameters in general.
 
+#### Analytical reports
+
+Prefix `kiwi.analytical-report`:
+
+| Property          | Type | Default  | Description                                                   |
+|-------------------|------|----------|---------------------------------------------------------------|
+| `max-report-size` | Int  | `10000`  | Maximum number of report rows, further rows are left out      |
+
+A report with more rows is truncated: Its `truncated` flag is set, see
+[Chapter 6: "Analytical Report Endpoints"](./06-web-mvc-endpoints.md#analytical-report-endpoints).
+
 #### Web layer
 
 Prefix `kiwi.web`:
 
-| Property             | Type        | Default                               | Description                                       |
-|----------------------|-------------|---------------------------------------|---------------------------------------------------|
-| `enabled`            | Boolean     | `true`                                | Enable the Kiwi web layer                         |
-| `generic-controller` | Boolean     | `true`                                | Enable the generic entity endpoints               |
-| `report-controller`  | Boolean     | `true`                                | Enable the analytical report endpoints            |
-| `naming-strategy`    | Set of Enum | `CamelCase`, `SnakeCase`, `Lowercase` | Entity name variants mapped to endpoint paths     |
-| `dynamic-fieldsets`  | Enum        | `Enabled`                             | Fields allowed in dynamic fieldsets (`_fields`)   |
+| Property             | Type        | Default                               | Description                                     |
+|----------------------|-------------|---------------------------------------|-------------------------------------------------|
+| `enabled`            | Boolean     | `true`                                | Enable the Kiwi web layer                       |
+| `generic-controller` | Boolean     | `true`                                | Enable the generic entity endpoints             |
+| `report-controller`  | Boolean     | `true`                                | Enable the analytical report endpoints          |
+| `naming-strategy`    | Set of Enum | `CamelCase`, `SnakeCase`, `Lowercase` | Entity name variants mapped to endpoint paths   |
+| `dynamic-fieldsets`  | Enum        | `Enabled`                             | Fields allowed in dynamic fieldsets (`_fields`) |
 
 With the default `naming-strategy`, the `TodoList` entity is served at `/TodoList`, `/todo_list` and `/todolist`.
 See [Chapter 6: "Generic Entity Endpoints"](./06-web-mvc-endpoints.md#generic-entity-endpoints).
@@ -286,12 +297,16 @@ Prefix `kiwi.mail` (see ["Rendering and Sending E-Mails"](#rendering-and-sending
 
 Prefix `kiwi.mail.mjml` (`kiwi-mjml` module):
 
-| Property    | Type             | Default | Description                                            |
-|-------------|------------------|---------|--------------------------------------------------------|
-| `enabled`   | Boolean          | `true`  | Add the MJML renderer to the e-mail rendering pipeline |
-| `compiler`  | Enum             | `JS`    | MJML compiler implementation, currently only `JS`      |
-| `pool-size` | Int              | `1`     | Number of worker threads compiling MJML concurrently   |
-| `fonts`     | Map of name: URI | empty   | Web fonts passed to MJML's `fonts` option              |
+| Property          | Type             | Default | Description                                              |
+|-------------------|------------------|---------|----------------------------------------------------------|
+| `enabled`         | Boolean          | `true`  | Add the MJML renderer to the e-mail rendering pipeline   |
+| `compiler`        | Enum             | `JS`    | MJML compiler implementation, currently only `JS`        |
+| `pool-size`       | Int              | `1`     | Number of worker threads compiling MJML concurrently     |
+| `compile-timeout` | Duration         | `10s`   | Maximum duration of a compilation, interrupted afterward |
+| `fonts`           | Map of name: URI | empty   | Web fonts passed to MJML's `fonts` option                |
+
+The MJML renderer is only configured if the e-mail service is enabled (`kiwi.mail.enabled`, default `true`), so the
+JavaScript engine isn't started otherwise.
 
 #### File storage
 
@@ -327,7 +342,7 @@ Prefix `kiwi.storage.s3`:
 | `validate-bucket`             | Enum   | `Validate`      | Bucket check at startup: `None`, `Validate`, `AutoCreate` |
 | `anonymize-filename`          | Enum   | `None`          | Object key filename: `None`, `Slugify`, `Anonymous`       |
 | `public-access-hostname`      | String | -               | Hostname replacing the S3 hostname in signed URIs         |
-| `public-object-mode`          | Enum   | `Acl`           | Public files by object ACL or separate `Bucket`           |
+| `public-object-mode`          | Enum   | `Bucket`        | Public files in a separate `Bucket` or by object `Acl`    |
 | `public-object-bucket-suffix` | String | `-public`       | Suffix of the public bucket in `Bucket` mode              |
 
 #### Background tasks
@@ -367,12 +382,14 @@ If no `PlatformTransactionManager` is available, the buses execute commands and 
 
 The `ClockProvider` provides the application-wide `java.time.Clock`. Inject it wherever the current time is needed,
 for example `LocalDateTime.now(clockProvider.clock())`, so that tests can control the time. The default clock is the
-system clock in UTC. Use `kiwi.clock.zone` to set a different zone offset, and `kiwi.clock.fixed` to freeze the clock
-at a given local date-time, e.g. in a test profile. To use a region-based time zone like `Europe/Berlin`, declare your
-own `ClockProvider` bean as shown in ["Replacing framework beans"](#replacing-framework-beans).
+system clock in UTC. Use `kiwi.clock.zone` to set a different zone ID (e.g. `Europe/Berlin`) or offset (e.g. `-02:00`),
+and `kiwi.clock.fixed` to freeze the clock at a given local date-time, e.g. in a test profile.
+To use a custom clock, declare your own `ClockProvider` bean as shown
+in ["Replacing framework beans"](#replacing-framework-beans).
 
 > Note: The timestamps of `DomainEvent`s and `DomainException`s (`occurredOn`) use the system UTC clock by default,
-> unless a `Clock` is passed to their constructor.
+> unless a `Clock` is passed to their constructor. Snowflake IDs *always* use the `Clock.systemUTC()` clock for
+> timestamp-component generation.
 
 ## Spring Security Integration
 
@@ -458,14 +475,15 @@ class DemoSecurityConfig {
 > Note: Kiwi's role checks compare the **roles** of the user, e.g. `UserDescriptor.isAdmin` checks for the role
 > `ADMIN` (`Roles.ADMIN`). The roles are the names of the granted authorities without the prefix `ROLE_`, which Spring
 > Security's `User.roles(...)` adds: `User.roles("ADMIN")` grants the authority `ROLE_ADMIN`, i.e. the role `ADMIN`.
-> Authorities without the prefix, like `authorities("ADMIN")`, are roles as-is. The prefix is configured by
-> `kiwi.security.role-prefix`.
+> Authorities without the prefix, like `authorities("ADMIN")`, or Spring Security's `FACTOR_*` and OAuth2 `SCOPE_*`
+> authorities, are not roles. The prefix is configured by `kiwi.security.role-prefix`; with an empty prefix, all
+> authorities are roles as-is.
 
 ### The current user
 
 The `UserDescriptorProvider` bean returns the `UserDescriptor` of the current request
-(see [Chapter 3: "User-Descriptor Interface"](./03-application-command-query.md#user-descriptor-interface)). The
-default implementation, `SpringUserDescriptorProvider`, reads the `Authentication` of Spring Security's
+(see [Chapter 3: "User-Descriptor Interface"](./03-application-command-query.md#user-descriptor-interface)).
+The default implementation, `SpringUserDescriptorProvider`, reads the `Authentication` of Spring Security's
 `SecurityContextHolder`:
 
 - Without an authentication, or with an anonymous authentication, it returns `UserDescriptor.ANONYMOUS`.
@@ -779,6 +797,9 @@ The Kiwi API module declares the `MailSenderService` interface for sending e-mai
 `kiwi-framework` module implements it using the Spring `JavaMailSender`, and renders templates with
 [Mustache](https://mustache.github.io/) and optionally [MJML](https://mjml.io/).
 
+JavaMail is an optional dependency of `kiwi-framework`: Add `spring-boot-starter-mail` to send e-mails. Without it,
+e-mails aren't sent, which is logged as a warning at startup unless e-mails are disabled (`kiwi.mail.enabled=false`).
+
 ### Sending e-mails
 
 An e-mail consists of the recipients, a subject, the template location and the template properties, and optionally
@@ -965,7 +986,7 @@ never discards its files unnoticed:
 ```
 Invalid value 'null' for configuration property 'kiwi.storage.provider'. Validation failed for the following reason:
 
-The storage provider is required, configure one of: none (discards all file data), data-uri, s3, local; or declare a FileStorageService bean
+kiwi.storage.provider is required, one of: None, DataUri, S3, Local; or declare a de.kiwi.api.application.service.FileStorageService bean
 ```
 
 To use a different storage, declare your own `FileStorageService` bean, which replaces the configured provider. The
@@ -1121,18 +1142,20 @@ requests: `{scheme}://{bucket}.s3.{region}.amazonaws.com/{key}` for AWS (the def
 At startup, the bucket is validated to exist. Set `validate-bucket` to `AutoCreate` to create a missing bucket, or to
 `None` to skip the check.
 
-Public files (`publicAccess = true`) are uploaded with a public-read ACL by default. Set `public-object-mode` to
-`Bucket` to store them in a separate public bucket instead, named by the bucket name with the suffix
-`public-object-bucket-suffix`. If signed URIs must use a different hostname than the S3 client, e.g. a CDN, set
-`public-access-hostname`.
+Public files (`publicAccess = true`) are stored in a separate public bucket by default, named by the bucket name with
+the suffix `public-object-bucket-suffix`. It is validated (or created) at startup like the bucket. `AutoCreate` creates
+it with a public-read bucket ACL, which AWS S3 rejects for new buckets: There, create the public bucket beforehand,
+granting public read access with a bucket policy. The previous default `public-object-mode: Acl` uploads public files
+with a public-read ACL into the same bucket instead. It is deprecated: AWS S3 buckets created since April 2023 have ACLs
+disabled and public access blocked, so these uploads fail. If signed URIs must use a different hostname than the S3
+client, e.g. a CDN, set `public-access-hostname`.
 
 ## Audit Log
 
 The audit log records what happened in the application, and who did it. Every `Auditable` object can be audit-logged:
 It has an `eventName`, an `occurredOn` timestamp, a `severity` and `details`. `DomainEvent`s and `DomainException`s
-are auditable, with the severities `Event` and `Error` (`Unknown` for unexpected exceptions wrapped in a
-`DomainException.Unknown`). Exceptions that are not relevant for the audit log, like validation errors, have the
-severity `Disabled`.
+are auditable, with the severities `Event` and `Error`. Exceptions that are not relevant for the audit log, like
+validation errors, have the severity `Disabled`.
 
 ### What is audit-logged
 

@@ -19,6 +19,8 @@ import org.mockito.kotlin.*
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.nio.charset.Charset
+import java.security.MessageDigest
+import java.util.Base64
 import kotlin.io.path.readText
 
 class S3FileStorageServiceTest {
@@ -40,8 +42,9 @@ class S3FileStorageServiceTest {
         val service = S3FileStorageService(client, props.copy(validateBucket = ValidateBucketMode.AutoCreate))
         assertDoesNotThrow { service.afterPropertiesSet() }
 
-        verifyBlocking(client, times(1)) { headBucket(any()) }
-        verifyBlocking(client, times(1)) { createBucket(any()) }
+        // The bucket and the public bucket
+        verifyBlocking(client, times(2)) { headBucket(any()) }
+        verifyBlocking(client, times(2)) { createBucket(any()) }
     }
 
     @Test
@@ -54,7 +57,8 @@ class S3FileStorageServiceTest {
         val service = S3FileStorageService(client, props.copy(validateBucket = ValidateBucketMode.AutoCreate))
         assertDoesNotThrow { service.afterPropertiesSet() }
 
-        verifyBlocking(client, times(1)) { headBucket(any()) }
+        // The bucket and the public bucket
+        verifyBlocking(client, times(2)) { headBucket(any()) }
         verifyBlocking(client, times(0)) { createBucket(any()) } // Not invoked!
     }
 
@@ -172,11 +176,13 @@ class S3FileStorageServiceTest {
             val callback = it.getArgument<suspend (GetObjectResponse) -> Any>(1)
             assertEquals(key, request.key)
             assertEquals(props.bucket, request.bucket)
+            assertEquals(ChecksumMode.Enabled, request.checksumMode)
 
+            // S3 returns the SHA-256 checksum Base64-encoded
             callback.invoke(GetObjectResponse {
                 body = ByteStream.fromBytes(data)
                 contentLength = data.size.toLong()
-                checksumSha256 = data.checksumSha256()
+                checksumSha256 = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(data))
             })
         }
     }

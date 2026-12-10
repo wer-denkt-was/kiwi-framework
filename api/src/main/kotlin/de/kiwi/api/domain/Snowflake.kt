@@ -50,12 +50,9 @@ object Snowflake {
      */
     val machineId: Long = evaluateSystemMachineId()
 
-    private val clock = Clock.systemUTC()
     private val timestampOffset = LocalDateTime.parse(TIMESTAMP_EPOCH).toInstant(ZoneOffset.UTC)
     private val base32Id = Base32Id(bits = SNOWFLAKE_BITS, reverse = false)
-
-    private var sequenceCount = 0L
-    private var lastTimestamp = 0L
+    private val sequence = SnowflakeSequence(clock = Clock.systemUTC(), offset = timestampOffset.toEpochMilli())
 
     init {
         @Suppress("SimplifyBooleanWithConstants")
@@ -68,9 +65,7 @@ object Snowflake {
      * snowflake IDs are being generated at the same millisecond on this machine.
      */
     fun generate(): Long {
-        val (timestamp, sequenceId) = synchronized(this) {
-            uniqueTimestampAndSequenceId()
-        }
+        val (timestamp, sequenceId) = sequence.next()
 
         // Generate ID from timestamp, machine and sequence components
         return ((timestamp and TIMESTAMP_MASK) shl (SEQUENCE_ID_BITS + MACHINE_ID_BITS)) or
@@ -103,63 +98,42 @@ object Snowflake {
     /**
      * Extract the Machine ID encoded into the given Snowflake value
      */
-    fun extractMachineId(value: Long) = ((value ushr SEQUENCE_ID_BITS) and MACHINE_ID_MASK).toInt()
+    fun extractMachineId(value: Long): Int {
+        val machineId = (value ushr SEQUENCE_ID_BITS) and MACHINE_ID_MASK
+        return machineId.toInt()
+    }
 
     /**
      * Extract the Sequence ID encoded into the given Snowflake value
      */
-    fun extractSequenceId(value: Long) = (value and SEQUENCE_ID_MASK).toInt()
-
-    private fun uniqueTimestampAndSequenceId(): TimestampAndSequenceId {
-        val firstTimestamp = currentTimestamp()
-        if (lastTimestamp == firstTimestamp) {
-            sequenceCount++
-            if (sequenceCount > SEQUENCE_ID_MASK) {
-                sequenceCount = 0
-
-                // Force system to wait until the next millisecond is reached,
-                // resulting in a maximum of 256 IDs generated per millisecond.
-                var nextTimestamp = currentTimestamp()
-                while (firstTimestamp == nextTimestamp) {
-                    nextTimestamp = currentTimestamp()
-                }
-                lastTimestamp = nextTimestamp
-                return TimestampAndSequenceId(nextTimestamp, sequenceCount)
-            }
-        } else {
-            sequenceCount = 0
-        }
-        lastTimestamp = firstTimestamp
-        return TimestampAndSequenceId(firstTimestamp, sequenceCount)
-    }
-
-    private fun currentTimestamp(): Long {
-        val now = Instant.now(clock).toEpochMilli()
-        val offset = timestampOffset.toEpochMilli()
-        return now - offset
+    fun extractSequenceId(value: Long): Int {
+        val sequenceId = value and SEQUENCE_ID_MASK
+        return sequenceId.toInt()
     }
 
     private fun evaluateSystemMachineId(): Long {
         val machineIdSystemPropDescription = """System.getProperty("$MACHINE_ID_SYSTEM_PROPERTY")"""
         System.getProperty(MACHINE_ID_SYSTEM_PROPERTY)
             ?.parseValidMachineId(machineIdSystemPropDescription)
-            ?.let { systemPropMachineId ->
-                log.info("Using Snowflake Machine ID [$systemPropMachineId], from $machineIdSystemPropDescription")
-                return systemPropMachineId
+            ?.let { machineId ->
+                log.info("Using Snowflake Machine ID [{}], from $machineIdSystemPropDescription", machineId)
+                return machineId
             }
 
         val machineIdSystemEnvDescription = """System.getenv("$MACHINE_ID_SYSTEM_ENV")"""
         System.getenv(MACHINE_ID_SYSTEM_ENV)
             ?.parseValidMachineId(machineIdSystemEnvDescription)
-            ?.let { systemEnvMachineId ->
-                log.info("Using Snowflake Machine ID [$systemEnvMachineId], from $machineIdSystemEnvDescription")
-                return systemEnvMachineId
+            ?.let { machineId ->
+                log.info("Using Snowflake Machine ID [{}], from $machineIdSystemEnvDescription", machineId)
+                return machineId
             }
 
         val hostName = InetAddress.getLocalHost().hostName
         val hostNameMachineId = hostName.hashCode().toLong() and MACHINE_ID_MASK
-        log.info("""Using Snowflake Machine ID [$hostNameMachineId], from hashCode of hostname "$hostName"""")
-        log.debug("Use $machineIdSystemPropDescription or $machineIdSystemEnvDescription to supply a custom Snowflake Machine ID")
+        log.warn(
+            "Using Snowflake Machine ID [{}] from the hashCode of hostname \"{}\": Several instances of the application may get the same Machine ID and generate duplicate IDs. Set a distinct Machine ID per instance with {} or {}",
+            hostNameMachineId, hostName, machineIdSystemPropDescription, machineIdSystemEnvDescription,
+        )
         return hostNameMachineId
     }
 
@@ -177,7 +151,50 @@ object Snowflake {
     }
 }
 
-private data class TimestampAndSequenceId(
+internal data class TimestampAndSequenceId(
     val timestamp: Long,
     val sequenceId: Long,
 )
+
+/**
+ * Unique, monotonic pairs of timestamp (milliseconds since the [offset]) and sequence ID, at most
+ * `SEQUENCE_ID_MASK + 1` (256) per millisecond.
+ *
+ * The timestamps never decrease: If the [clock] steps back (e.g. an NTP correction, or a resumed VM), IDs continue at
+ * the last timestamp, advancing it by one millisecond whenever the sequence IDs of the millisecond are exhausted, until
+ * the clock has caught up. Otherwise, IDs generated during the step would repeat IDs generated before it.
+ */
+internal class SnowflakeSequence(
+    private val clock: Clock,
+    private val offset: Long,
+) {
+    private var lastTimestamp = Long.MIN_VALUE
+    private var sequenceCount = 0L
+
+    @Synchronized
+    fun next(): TimestampAndSequenceId {
+        val now = currentTimestamp()
+        if (now > lastTimestamp) {
+            lastTimestamp = now
+            sequenceCount = 0
+        } else if (sequenceCount < Snowflake.SEQUENCE_ID_MASK) {
+            // Same millisecond, or the clock stepped back: Continue the sequence of the last timestamp
+            sequenceCount++
+        } else {
+            // Sequence exhausted: Wait for the next millisecond if the clock is in it,
+            // or advance the last timestamp if the clock is behind it
+            var nextNow = now
+            while (nextNow == lastTimestamp) {
+                nextNow = currentTimestamp()
+            }
+            lastTimestamp = maxOf(nextNow, lastTimestamp + 1)
+            sequenceCount = 0
+        }
+        return TimestampAndSequenceId(lastTimestamp, sequenceCount)
+    }
+
+    private fun currentTimestamp(): Long {
+        val timestamp = Instant.now(clock).toEpochMilli()
+        return timestamp - offset
+    }
+}

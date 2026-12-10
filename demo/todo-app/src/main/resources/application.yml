@@ -28,4 +28,13 @@ kiwi:
     local:
       parent-directory: "localFiles"
       token:
-        secret-key: "xV0bc8X81KNKhAFVAEQ5c8w8H0+elOf5sm12PEtOI1Da7PJNPUFET8iR+aZFyPnP3JrcgeVCTWfyENZ0bGO/Ww=="
+        # Demo only: Never commit the secret key of a real application, provide it by the environment instead
+        secret-key: "${DEMO_STORAGE_SECRET_KEY:xV0bc8X81KNKhAFVAEQ5c8w8H0+elOf5sm12PEtOI1Da7PJNPUFET8iR+aZFyPnP3JrcgeVCTWfyENZ0bGO/Ww==}"
+  web:
+    global-cors:
+      enabled: true
+      allowed-methods: [ 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ]
+      allow-credentials: true
+      allowed-origins:
+        - "http://localhost"
+        - "http://localhost:5173"

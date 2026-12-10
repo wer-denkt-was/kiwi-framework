@@ -14,7 +14,7 @@ class JpaEntityTypeProvider : EntityTypeProvider, InitializingBean {
     @PersistenceContext
     lateinit var entityManager: EntityManager
 
-    private val entityTypeByNameCache = ConcurrentHashMap<String, EntityType<*>?>()
+    private val entityTypeByNameCache = ConcurrentHashMap<String, Any>()
 
     override fun afterPropertiesSet() {
         require(this::entityManager.isInitialized) { "entityManager must be initialized" }
@@ -31,14 +31,20 @@ class JpaEntityTypeProvider : EntityTypeProvider, InitializingBean {
     override val entityClasses: List<Class<*>>
         get() = entityManager.metamodel.entities.map { it.javaType }
 
-    override fun findEntityType(entityName: String): EntityType<*>? =
-        entityTypeByNameCache.computeIfAbsent(entityName) { lookupEntityTypeFromMetamodel(it) }
+    override fun findEntityType(entityName: String): EntityType<*>? {
+        val found = entityTypeByNameCache.computeIfAbsent(entityName.lowercase()) { entityNameLowercase ->
+            lookupEntityTypeFromMetamodel(entityNameLowercase) ?: NullEntityTypeSentinel
+        }
+        return found as? EntityType<*>
+    }
 
     private fun lookupEntityTypeFromMetamodel(entityName: String): EntityType<*>? {
         val entityTypes = entityManager.metamodel.entities
         return entityTypes.find { it.name.equals(entityName, ignoreCase = true) }
             ?: entityTypes.find { it.discriminatorValue.equals(entityName, ignoreCase = true) }
     }
+
+    private object NullEntityTypeSentinel
 }
 
 private val <E> EntityType<E>.discriminatorValue

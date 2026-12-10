@@ -11,7 +11,7 @@ import org.mockito.kotlin.mock
 
 /**
  * Composition of field access controls, in particular of decorators like the negation, which must keep their
- * behaviour when composed (regression: interface delegation forwarded `or`/`and`/`not` to the negated delegate).
+ * behavior when composed (regression: interface delegation forwarded `or`/`and`/`not` to the negated delegate).
  */
 class FieldAccessControlCompositionTest {
     private val context = mock<FieldAccessControl.Context<Any>>()

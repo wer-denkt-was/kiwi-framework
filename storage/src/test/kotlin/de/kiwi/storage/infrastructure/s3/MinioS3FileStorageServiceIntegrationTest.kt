@@ -198,9 +198,10 @@ class MinioS3FileStorageServiceIntegrationTest {
 
         // Download file to local filesystem
         withTemporaryFile { tempFile ->
-            fileStorageService.downloadFileData(uploaded.uri, tempFile)
+            val downloaded = fileStorageService.downloadFileData(uploaded.uri, tempFile)
             val fileContent = tempFile.readText(Charsets.UTF_8)
             assertEquals(dummyData, fileContent)
+            assertEquals(uploaded.sha256, downloaded.sha256)
         }
 
         // Download file temporarily

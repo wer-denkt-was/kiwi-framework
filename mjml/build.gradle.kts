@@ -28,8 +28,8 @@ val npmBuildTask = tasks.register<NpmTask>("npmRunBuild") {
     group = "npm"
     args = listOf("run", "build")
 
-    inputs.dir("node_modules")
-    inputs.files("index.js", "polyfills.js", "package.json", "rolldown.config.mjs")
+    // The installed dependencies are determined by the lockfile (npm ci), node_modules isn't fingerprinted
+    inputs.files("index.js", "polyfills.js", "package.json", "package-lock.json", "rolldown.config.mjs")
     outputs.dir("$projectDir/dist")
 
     dependsOn(tasks.npmInstall)

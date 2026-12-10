@@ -6,14 +6,12 @@ plugins {
 dependencies {
     // Framework API Module
     api(project(":api"))
+    // Framework module, implementing JpaAccessControlExecutor of the module repositories at runtime
+    runtimeOnly(project(":bundle"))
 
     // Spring Boot Dependencies
-    implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("tools.jackson.module:jackson-module-kotlin")
-
-    // Declare kotlinx.serialization dependency, but depends on provided libraries by other modules
-    compileOnly("org.jetbrains.kotlinx:kotlinx-serialization-json")
 
     // Annotation Processing
     kapt("org.springframework.boot:spring-boot-configuration-processor")
@@ -22,6 +20,7 @@ dependencies {
     // Testing
     testImplementation(project(":bundle"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-jackson")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-starter-liquibase")
     testImplementation(libs.mockito.kotlin)

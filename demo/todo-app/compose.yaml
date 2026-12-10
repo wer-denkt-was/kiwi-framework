@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: 'mysql:latest'
+    image: 'mysql:8'
     environment:
       MYSQL_USER: 'kiwi'
       MYSQL_DATABASE: 'kiwi'
@@ -11,7 +11,7 @@ services:
     volumes:
       - 'mysql-data:/var/lib/mysql'
   mailcatcher:
-    image: 'schickling/mailcatcher:latest'
+    image: 'schickling/mailcatcher:master'
     ports:
       - '1925:1025'
 volumes:

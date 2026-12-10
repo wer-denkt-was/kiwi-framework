@@ -383,7 +383,8 @@ GET /TodoItem?_page=0&_size=20&_sort=status,desc&_sort=order
 GET /TodoItem?_sort=list.title
 ```
 
-An unknown sort field is rejected with `400 Bad Request` (`invalid-query-sort`). Fields restricted by field access
+An unknown sort field is rejected with `400 Bad Request` (`invalid-query-sort`), a page starting beyond
+`Int.MAX_VALUE` items (`_page` × `_size`) with `page-out-of-range`. Fields restricted by field access
 control can't be sorted by, unless the schema allows it (`field-query-restricted`, see
 [Chapter 4: "Filtering and Sorting Restricted Fields"](./04-querying-access-control.md#filtering-and-sorting-restricted-fields)).
 
@@ -467,7 +468,7 @@ Filter values are converted into the column's value type, then parsed by the col
 
 The following rules apply:
 
-- Column names and operator symbols are case-sensitive.
+- Column names are case-insensitive.
 - Columns of subtype schemas can be filtered as well.
 - Columns restricted by field access control can't be filtered, unless the schema allows it (see
   [Chapter 4: "Filtering and Sorting Restricted Fields"](./04-querying-access-control.md#filtering-and-sorting-restricted-fields)).
@@ -692,9 +693,13 @@ values:
       3,
       0
     ]
-  ]
+  ],
+  "truncated": false
 }
 ```
+
+A report has at most `kiwi.analytical-report.max-report-size` rows (`10000` by default). If the query results in more
+rows, the further rows are left out, and `truncated` is `true`: Narrow the report with slices, or use fewer dimensions.
 
 `GET /TodoItem/_report/_schema` returns the available fields with their value types:
 
@@ -716,8 +721,9 @@ values:
 }
 ```
 
-Unknown dimensions or metrics are rejected with `400 Bad Request` (`unknown-report-field`), and slice values that
-don't match the `Slice` structure with `400 Bad Request` (`entity-mismatched-input`).
+Unknown dimensions or metrics are rejected with `400 Bad Request` (`unknown-report-field`), slice values that aren't
+JSON with `400 Bad Request` (`invalid-report-slice`), and slice values that don't match the `Slice` structure with
+`400 Bad Request` (`entity-mismatched-input`).
 
 ## OpenAPI Documentation
 

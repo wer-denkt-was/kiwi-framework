@@ -12,7 +12,9 @@ private val log = slf4j<BackgroundTaskWorkerLifecycle>()
  * - On start, the workers are registered in the [BackgroundTaskQueue], so they receive tasks only once the
  *   application context has been refreshed.
  * - On stop, the workers are unregistered from the queue first, so they don't receive new tasks, and are then shut
- *   down concurrently. Running tasks may finish within the [shutdownTimeout], before they are aborted.
+ *   down concurrently. Running tasks may finish within the [shutdownTimeout], before they are aborted. If the queue
+ *   [redelivers][BackgroundTaskQueue.redeliversUnfinishedTasks] unfinished tasks of unregistered workers, tasks not
+ *   started yet are dropped right away, and left to other workers.
  *
  * The lifecycle runs in [DEFAULT_PHASE - 4096][TASK_WORKER_PHASE], after the web server has been stopped
  * (Spring Boot's web server lifecycles have higher phases), so requests still being processed can launch tasks.
@@ -57,10 +59,12 @@ class BackgroundTaskWorkerLifecycle(
             }
         }
 
-        // Shut down workers concurrently, so the timeout applies to all of them at once
+        // Shut down workers concurrently, so the timeout applies to all of them at once.
+        // If the queue redelivers the tasks of the unregistered workers, tasks not started yet are left to other workers
+        val drainNotStarted = queue.redeliversUnfinishedTasks
         log.info("Shutting down {} BackgroundTaskWorker(s), timeout {}", stoppingWorkers.size, shutdownTimeout)
         stoppingWorkers
-            .map { worker -> shutdownWorkerAsyncWithTimeout(worker) }
+            .map { worker -> shutdownWorkerAsyncWithTimeout(worker, drainNotStarted) }
             .forEach { shutdown -> shutdown.join() }
     }
 
@@ -78,10 +82,10 @@ class BackgroundTaskWorkerLifecycle(
         return taskWorkerProvider.orderedStream().toList()
     }
 
-    private fun shutdownWorkerAsyncWithTimeout(worker: BackgroundTaskWorker): Thread {
+    private fun shutdownWorkerAsyncWithTimeout(worker: BackgroundTaskWorker, drainNotStarted: Boolean): Thread {
         return Thread.ofVirtual().name("task-worker-shutdown-${worker.workerHandle}").start {
             try {
-                worker.shutdown(shutdownTimeout)
+                worker.shutdown(shutdownTimeout, drainNotStarted)
             } catch (ex: Exception) {
                 log.warn(
                     "Shutdown of BackgroundTaskWorker [{}] failed: {}",

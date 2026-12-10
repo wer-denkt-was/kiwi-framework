@@ -374,15 +374,14 @@ class BackgroundTask(
     }
 
     /**
-     * Mark the task as canceled.
-     * @return `true` if the task has been canceled, `false` if it had already been canceled before
+     * Mark the task as canceled, unless it has been closed before (completed, failed, or canceled already):
+     * Canceling is idempotent, as a client may cancel a task concurrently with its completion.
+     * @return `true` if the task has been canceled, `false` if it had already been closed before
      */
     fun canceled(clock: Clock) = DomainResult { record ->
-        if (isCanceled()) {
+        if (isClosed()) {
             false
         } else {
-            requireNotAlreadyClosed()
-
             status = BackgroundTaskStatus.Canceled
             completedOn = LocalDateTime.now(clock)
             leaseExpiresOn = null

@@ -3,8 +3,10 @@ package de.kiwi.framework.infrastructure.schema.engine
 import de.kiwi.api.domain.UserDescriptor
 import de.kiwi.api.schema.*
 import jakarta.persistence.EntityManager
+import org.springframework.dao.IncorrectResultSizeDataAccessException
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageImpl
+import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
@@ -24,8 +26,14 @@ internal class QuerySchemaEngine<E : Any, N>(
 
     fun findOne(specification: Specification<E>): N? {
         val query = queryNodeFactory.createRootQuery(specification, Sort.unsorted())
+
+        // Query at most two items, to detect a specification matching more than one item
+        query.limit(PageRequest.of(0, 2), totalLimit = null)
         val found = query.execute(serializer, user)
-        return found.firstOrNull()
+        if (found.size > 1) {
+            throw IncorrectResultSizeDataAccessException("More than one item matches the specification", 1)
+        }
+        return found.singleOrNull()
     }
 
     /**

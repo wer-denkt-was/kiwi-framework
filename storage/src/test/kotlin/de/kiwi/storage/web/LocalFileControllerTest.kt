@@ -1,5 +1,6 @@
 package de.kiwi.storage.web
 
+import java.time.Duration
 import de.kiwi.api.application.service.ClockProvider
 import de.kiwi.api.application.service.FileStorageService
 import de.kiwi.storage.KiwiStorageProperties
@@ -141,5 +142,28 @@ class LocalFileControllerTest {
             .andExpect {
                 header { string(HttpHeaders.CONTENT_DISPOSITION, startsWith("inline; filename=\"notes.txt\"")) }
             }
+    }
+
+    @Test
+    fun privateFileRequiresSignedToken() {
+        val uri = storageService.uploadFileData(
+            FileStorageService.FileUpload(
+                filename = "private.pdf",
+                contentType = "application/pdf",
+                resource = ByteArrayResource("%PDF".toByteArray()),
+                publicAccess = false,
+            ),
+        ).uri
+        mockMvc().get(uri.path).andExpect { status { isForbidden() } }
+
+        val signedUri = storageService.signFileUri(uri, Duration.ofMinutes(5)).signedUri
+        mockMvc().get(signedUri).andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun deletedPublicFileNotFound() {
+        val uri = upload("gone.txt", "text/plain", content = "Gone")
+        Files.delete(storageService.downloadTemporaryFileData(uri) { it.file.toPath() }.value)
+        mockMvc().get(uri.path).andExpect { status { isNotFound() } }
     }
 }

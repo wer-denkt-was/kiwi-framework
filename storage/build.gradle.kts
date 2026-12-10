@@ -6,10 +6,16 @@ plugins {
 dependencies {
     // Framework API Module
     api(project(":api"))
+    // Framework module, implementing JpaAccessControlExecutor of the module repositories at runtime
+    runtimeOnly(project(":bundle"))
 
     // Spring Boot Dependencies
-    implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    implementation("org.springframework:spring-web")
+
+    // (Optional) Spring Web MVC and the Servlet API, required by the local storage provider (serving the files)
+    compileOnly("org.springframework:spring-webmvc")
+    compileOnly("jakarta.servlet:jakarta.servlet-api")
 
     // (Optional) SpringDoc OpenAPI annotations
     compileOnly(libs.springdoc.openapi.starter.webmvc.api)
@@ -24,6 +30,7 @@ dependencies {
     // Testing
     testImplementation(project(":bundle"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation(libs.mockito.kotlin)
     testImplementation("org.springframework.boot:spring-boot-starter-liquibase")

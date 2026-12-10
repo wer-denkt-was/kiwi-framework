@@ -21,6 +21,8 @@ import java.time.format.DateTimeFormatter
 class AnalyticalReportQueryHandler(
     private val conversionService: ConversionService,
     private val entityTypeProvider: EntityTypeProvider,
+    /** Maximum number of report rows, a report with more rows is [truncated][AnalyticalReport.truncated] */
+    private val maxReportSize: Int = 10_000,
 ) : QueryHandler<AnalyticalReportQuery<*>, AnalyticalReport> {
 
     @PersistenceContext
@@ -64,8 +66,12 @@ class AnalyticalReportQueryHandler(
         // Apply sorting
         criteriaQuery.orderBy(createOrderBy(reportQuery.sort, expressions))
 
-        // Execute tuple query
-        val resultSet = entityManager.createQuery(criteriaQuery).resultList
+        // Execute tuple query, with one row more than the maximum to detect a truncated report
+        val resultRows = entityManager.createQuery(criteriaQuery)
+            .setMaxResults(maxReportSize + 1)
+            .resultList
+        val truncated = resultRows.size > maxReportSize
+        val resultSet = if (truncated) resultRows.take(maxReportSize) else resultRows
 
         // Convert tuples to an analytical report
         val headers = expressions.dimensionNames + expressions.metricNames
@@ -76,7 +82,7 @@ class AnalyticalReportQueryHandler(
             rowValues.map { processRowValue(it) }
         }
 
-        return AnalyticalReport(headers, body)
+        return AnalyticalReport(headers, body, truncated)
     }
 
     private inner class ReportExpressions<E : Any>(

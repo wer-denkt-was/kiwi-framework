@@ -137,7 +137,7 @@ class TestBackgroundTaskWorker(
         rejections[taskHandle] = exception
     }
 
-    override fun shutdown(timeout: java.time.Duration) {
+    override fun shutdown(timeout: java.time.Duration, drainNotStarted: Boolean) {
         close()
     }
 

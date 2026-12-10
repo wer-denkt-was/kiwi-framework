@@ -4,6 +4,7 @@ import de.kiwi.api.application.service.ClockProvider
 import de.kiwi.api.application.service.FileStorageService
 import de.kiwi.api.domain.DomainResult
 import de.kiwi.api.domain.UserDescriptor
+import de.kiwi.api.util.TransactionUtils
 import de.kiwi.storage.domain.FileDeleted
 import de.kiwi.storage.domain.FileEntity
 import org.springframework.core.io.Resource
@@ -32,8 +33,13 @@ class FileEntityService(
                 resource = fileResource,
                 siblingFileUri = siblingFile?.storageUri,
                 publicAccess = publicAccess,
-            )
+            ),
         )
+
+        // The data is stored outside the transaction: Remove it again if the transaction is rolled back
+        TransactionUtils.afterRollback("Remove data of file-upload rolled back from storage") {
+            storageService.deleteFileData(fileUri)
+        }
 
         fileRepository.save(
             record(
@@ -44,8 +50,8 @@ class FileEntityService(
                     contentType = contentType,
                     uploader = user,
                     clock = clock,
-                )
-            )
+                ),
+            ),
         )
     }
 

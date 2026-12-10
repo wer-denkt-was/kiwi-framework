@@ -6,6 +6,8 @@ plugins {
 dependencies {
     // Framework API module
     api(project(":api"))
+    // Framework module, implementing JpaAccessControlExecutor of the module repositories at runtime
+    runtimeOnly(project(":bundle"))
 
     // Spring Boot dependencies
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")

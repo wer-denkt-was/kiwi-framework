@@ -301,6 +301,20 @@ class RabbitBackgroundTaskQueueTest {
     }
 
     @Test
+    fun consumerTimeoutDeclaredAsQueueArgument() {
+        rabbitFixture.createQueue(
+            rabbitConfig = rabbitConfig,
+            additionalCategories = mapOf(
+                LIMITED_CATEGORY to TaskCategory(consumerTimeout = Duration.ofHours(3)),
+            ),
+        )
+
+        val listing = container.execInContainer("rabbitmqctl", "list_queues", "--quiet", "name", "arguments").stdout
+        val queueLine = listing.lines().single { it.startsWith("${rabbitConfig.taskLaunchQueue}.$LIMITED_CATEGORY\t") }
+        assertTrue(queueLine.contains("x-consumer-timeout") && queueLine.contains("10800000")) { queueLine }
+    }
+
+    @Test
     fun workerReceivesOnlyAsManyTasksAsItExecutesConcurrently() {
         val descriptor1 = BackgroundTaskQueueHarness.createTaskDescriptor(id = 1)
         val descriptor2 = BackgroundTaskQueueHarness.createTaskDescriptor(id = 2)

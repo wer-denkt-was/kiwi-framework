@@ -3,6 +3,7 @@ package de.kiwi.storage.infrastructure.s3
 import aws.sdk.kotlin.services.s3.S3Client
 import aws.sdk.kotlin.services.s3.deleteObject
 import aws.sdk.kotlin.services.s3.model.ChecksumAlgorithm
+import aws.sdk.kotlin.services.s3.model.ChecksumMode
 import aws.sdk.kotlin.services.s3.model.GetObjectRequest
 import aws.sdk.kotlin.services.s3.model.ObjectCannedAcl
 import aws.sdk.kotlin.services.s3.presigners.presignGetObject
@@ -56,6 +57,13 @@ class S3FileStorageService(
     }
 
     override fun afterPropertiesSet() = runBlocking {
+        if (properties.isPublicAclEnabled) {
+            log.warn(
+                "kiwi.storage.s3.public-object-mode=acl is deprecated:" +
+                        " Object ACLs are disabled by default on AWS S3," +
+                        " use a separate public bucket (public-object-mode=bucket) instead",
+            )
+        }
         bucketInitializer.initializeBucket(client, properties.bucket, publicRead = false)
         if (properties.isPublicBucketEnabled) {
             bucketInitializer.initializeBucket(client, properties.publicAccessBucket, publicRead = true)
@@ -204,25 +212,42 @@ class S3FileStorageService(
         fileUri: URI,
         withBody: suspend (ByteStream) -> T,
     ): FileStorageService.DownloadResult<T> {
-        val request = createGetRequest(fileUri)
+        val request = createGetRequest(fileUri, withChecksum = true)
         return client.getObject(request) { response ->
             val size = DataSize.ofBytes(response.contentLength ?: 0L)
-            val sha256 = response.checksumSha256 ?: ""
+            // S3 returns the checksum Base64-encoded, the download result uses the hexadecimal format of uploads
+            val sha256 = response.checksumSha256?.base64ChecksumToHex() ?: ""
             val body = response.body ?: ByteStream.fromBytes(ByteArray(0))
             val value = withBody(body)
             FileStorageService.DownloadResult(
                 value = value,
                 size = size,
-                sha256 = sha256
+                sha256 = sha256,
             )
         }
     }
 
-    private fun createGetRequest(fileUri: URI): GetObjectRequest {
+    /**
+     * Request getting the object of the [fileUri]. The checksum is only requested for downloads ([withChecksum]): In a
+     * presigned URL, the checksum mode would be a signed header, which clients fetching the URL don't send.
+     */
+    private fun createGetRequest(fileUri: URI, withChecksum: Boolean = false): GetObjectRequest {
         val objectKey = endpoints.objectUriInfo(fileUri)
         return GetObjectRequest {
             bucket = objectKey.bucket
             key = objectKey.key
+            // Return the object's checksum, which isn't included otherwise
+            if (withChecksum) checksumMode = ChecksumMode.Enabled
         }
     }
+}
+
+/**
+ * Convert a Base64-encoded checksum to the hexadecimal format, or `""` if it isn't a full-object checksum
+ * (e.g. the composite checksum `<base64>-<parts>` of an object uploaded in multiple parts)
+ */
+internal fun String.base64ChecksumToHex(): String = try {
+    Base64.getDecoder().decode(this).formatChecksum()
+} catch (_: IllegalArgumentException) {
+    ""
 }

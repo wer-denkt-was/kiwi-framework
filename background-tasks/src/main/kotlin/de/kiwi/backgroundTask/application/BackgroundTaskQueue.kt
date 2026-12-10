@@ -52,6 +52,14 @@ interface BackgroundTaskQueue {
     fun registerWorker(worker: BackgroundTaskWorker)
 
     /**
+     * `true` if the queue redelivers the tasks of an [unregistered][unregisterWorker] worker which haven't been
+     * finished (e.g. a message broker re-queueing unacknowledged messages), so the worker can drop the tasks it hasn't
+     * started yet when it is shut down, see [BackgroundTaskWorker.shutdown]. `false` by default.
+     */
+    val redeliversUnfinishedTasks: Boolean
+        get() = false
+
+    /**
      * Unregister a [BackgroundTaskWorker], so it doesn't receive new tasks anymore.
      * Tasks already submitted to the worker are not affected, control signals for them are still relayed, but a
      * queue may redeliver them to other workers (which skip tasks that are not runnable anymore).

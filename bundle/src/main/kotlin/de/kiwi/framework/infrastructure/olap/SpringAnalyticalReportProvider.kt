@@ -25,7 +25,7 @@ class SpringAnalyticalReportProvider(
         val basePackages = classPathScanner.findEntityAndComponentBasePackages()
         val queryClasses = classPathScanner.findClassesOfTypeInPackages<AnalyticalReportQuery<*>>(basePackages)
 
-        reportTypes = queryClasses.associateBy { it.lookupSupertypeArgument<AnalyticalReportQuery<*>>(0) }
+        reportTypes = queryClasses.associateUniqueByEntityType()
 
         // Log available report queries
         reportTypes.forEach { (entityType, reportType) ->
@@ -61,4 +61,22 @@ class SpringAnalyticalReportProvider(
             }
         )
     }
+}
+
+/**
+ * Associate report query classes by their entity type, failing if an entity type has multiple classes.
+ * The duplicate classes would otherwise silently replace each other, depending on the classpath scan order.
+ */
+private fun Collection<Class<out AnalyticalReportQuery<*>>>.associateUniqueByEntityType():
+        Map<Class<*>, Class<out AnalyticalReportQuery<*>>> {
+    // Overlapping scan packages may find the same class multiple times
+    val classesByEntityType = distinct().groupBy { it.lookupSupertypeArgument<AnalyticalReportQuery<*>>(0) }
+    val duplicates = classesByEntityType.filterValues { it.size > 1 }
+    check(duplicates.isEmpty()) {
+        val details = duplicates.entries.joinToString("; ") { (entityType, classes) ->
+            "${entityType.name} -> ${classes.joinToString { it.name }}"
+        }
+        "Duplicate analytical report query classes found for entity types: $details"
+    }
+    return classesByEntityType.mapValues { (_, classes) -> classes.single() }
 }

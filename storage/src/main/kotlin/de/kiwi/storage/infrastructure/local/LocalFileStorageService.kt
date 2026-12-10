@@ -23,6 +23,9 @@ import java.time.Duration
 import java.util.*
 import kotlin.io.path.fileSize
 
+/** Name prefix reserved for metafiles stored next to a file, see [isValidStoredFilename] */
+private const val METAFILE_PREFIX = ".__"
+
 class LocalFileStorageService(
     private val tokenService: LocalFileTokenService,
     private val props: KiwiStorageProperties.LocalFileProperties,
@@ -35,8 +38,8 @@ class LocalFileStorageService(
 
         private val FILE_PATH_REGEX = "/(?<uuid>[0-9a-f\\-]+)/(?<filename>.+)".toRegex(RegexOption.IGNORE_CASE)
 
-        private const val PUBLIC_ACCESS_METAFILE = ".__public__."
-        private const val CONTENT_TYPE_METAFILE = ".__content-type__."
+        private const val PUBLIC_ACCESS_METAFILE = "${METAFILE_PREFIX}public__."
+        private const val CONTENT_TYPE_METAFILE = "${METAFILE_PREFIX}content-type__."
     }
 
     /**
@@ -55,6 +58,8 @@ class LocalFileStorageService(
     }
 
     fun accessFileResource(uuid: UUID, filename: String, signedToken: String?): FileResourceHandle? {
+        // Deny paths (e.g. `..`, or encoded separators passed through by the servlet container) and metafiles
+        if (!isValidStoredFilename(filename)) return null
         val filePath = resolveFilePath(uuid, filename)
         val authorized = isFileAccessAuthorized(filePath, uuid, filename, signedToken)
         return if (!authorized) null else {
@@ -67,7 +72,7 @@ class LocalFileStorageService(
     override fun uploadFileData(fileUpload: FileStorageService.FileUpload): FileStorageService.UploadResult {
         // Generate UUID, filepath
         val uuid = createFileUploadUUID(fileUpload)
-        val filename = fileUpload.filename.slugifyFilename()
+        val filename = fileUpload.filename.toStoredFilename()
         val filePath = resolveFilePath(uuid, filename)
 
         // Write file data to disk
@@ -171,16 +176,23 @@ class LocalFileStorageService(
     }
 
     private fun resolveFilePath(uuid: UUID, filename: String): Path {
+        require(isValidStoredFilename(filename)) { "Invalid local file name" }
+
         val directoryName = uuid.toString().replace("-", "")
         val firstPartition = directoryName.take(2)
         val secondPartition = directoryName.substring(2, 4)
         val container = directoryName.drop(4)
 
-        return props.parentDirectory
+        val containerDirectory = props.parentDirectory
             .resolve(firstPartition)
             .resolve(secondPartition)
             .resolve(container)
-            .resolve(filename)
+            .normalize()
+        val filePath = containerDirectory.resolve(filename).normalize()
+
+        // Defense in depth: The file must be located directly in the file's container directory
+        require(filePath.parent == containerDirectory) { "Invalid local file name" }
+        return filePath
     }
 
     private fun parseFileUri(fileUri: URI): Pair<UUID, String> {
@@ -254,9 +266,26 @@ class LocalFileStorageService(
 }
 
 /**
- * Slugify filenames, such that they are universally valid.
- * Replaces reserved/unsafe characters with underscores, and limits the length to 255 characters.
+ * Filename of a stored file: A single path segment, which isn't a metafile.
+ * Names not complying (e.g. from a manipulated URL) are rejected, uploaded names are converted by [toStoredFilename].
  */
-private fun String.slugifyFilename() =
-    replace("[&$+,/:;=?@#<>\\[\\]{}|\\\\^%]+".toRegex(), "_")
-        .take(255)
+private fun isValidStoredFilename(filename: String): Boolean = when {
+    filename.isBlank() || filename == "." || filename == ".." -> false
+    filename.any { it == '/' || it == '\\' || it.isISOControl() } -> false
+    filename.startsWith(METAFILE_PREFIX) -> false
+    else -> true
+}
+
+/**
+ * Convert an uploaded filename into the name of the stored file: Replaces separators and other special characters,
+ * and escapes names starting with the reserved metafile prefix (e.g. `.__public__.report.pdf`, which would make
+ * `report.pdf` public) by prepending an underscore
+ */
+private fun String.toStoredFilename(): String {
+    val slug = replace("[&$+,/:;=?@#<>\\[\\]{}|\\\\^%\\p{Cntrl}]+".toRegex(), "_").take(255)
+    return when {
+        slug.isBlank() || slug == "." || slug == ".." -> "_" + slug.trim().replace('.', '_')
+        slug.startsWith(METAFILE_PREFIX) -> "_$slug".take(255)
+        else -> slug
+    }
+}

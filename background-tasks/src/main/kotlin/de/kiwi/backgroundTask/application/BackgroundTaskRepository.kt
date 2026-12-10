@@ -28,19 +28,16 @@ private const val STATUS_COUNT = $$"$$REPOSITORY_CLASS$StatusCount"
 private const val REQUEST_CLASS_COUNT = $$"$$REPOSITORY_CLASS$RequestClassCount"
 
 /**
- * JPQL condition of stalled tasks (`t`) with `:stalledBefore` and `:now`
+ * JPQL condition of stalled tasks (`t`) with `:stalledBefore` and `:now`.
+ * A disjunction of status-specific conditions, so the database can use the index on `(status, pending_since)`.
  * @see BackgroundTask.isStalled
  * @see BackgroundTaskRepository.countStalled
  */
 @Language("JPAQL", prefix = "select t from BackgroundTask t where ")
 private const val STALLED_CONDITION = """
-    CASE t.status
-        WHEN $TASK_STATUS.Created THEN (t.pendingSince < :stalledBefore)
-        WHEN $TASK_STATUS.Launched THEN (t.pendingSince < :stalledBefore)
-        WHEN $TASK_STATUS.RetryScheduled THEN (t.retryOn < :stalledBefore)
-        WHEN $TASK_STATUS.Running THEN (t.leaseExpiresOn is null or t.leaseExpiresOn <= :now)
-        ELSE FALSE
-    END
+    (t.status in ($TASK_STATUS.Created, $TASK_STATUS.Launched) and t.pendingSince < :stalledBefore)
+    or (t.status = $TASK_STATUS.RetryScheduled and t.retryOn < :stalledBefore)
+    or (t.status = $TASK_STATUS.Running and (t.leaseExpiresOn is null or t.leaseExpiresOn <= :now))
 """
 
 /**

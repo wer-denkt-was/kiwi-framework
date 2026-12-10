@@ -227,10 +227,9 @@ class BackgroundTaskTest {
         task.completed(result = null, objectMapper = objectMapper, clock = testClock)
         Assumptions.assumeTrue(task.isClosed())
 
-        // Any attempt to change status must fail
-        assertThrows<InvalidBackgroundTaskStatus> {
-            task.canceled(clock = testClock)
-        }
+        // Canceling has no effect, any other attempt to change status must fail
+        assertFalse(task.canceled(clock = testClock).value)
+        assertEquals(BackgroundTaskStatus.Completed, task.status)
         assertThrows<InvalidBackgroundTaskStatus> {
             task.started(
                 workerName = "test-worker",

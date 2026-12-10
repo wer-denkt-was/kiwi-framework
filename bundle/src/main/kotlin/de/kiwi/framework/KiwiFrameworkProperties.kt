@@ -1,5 +1,6 @@
 package de.kiwi.framework
 
+import de.kiwi.api.util.slf4j
 import de.kiwi.framework.web.DynamicFieldsetsMode
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.http.HttpMethod
@@ -25,6 +26,7 @@ data class KiwiFrameworkProperties(
     val commandBus: CommandQueryProperties = CommandQueryProperties(),
     val auditLog: AuditLogProperties = AuditLogProperties(),
     val pagination: PaginationProperties = PaginationProperties(),
+    val analyticalReport: AnalyticalReportProperties = AnalyticalReportProperties(),
     val fieldsetValidation: FieldsetValidationProperties = FieldsetValidationProperties(),
     val clock: ClockProperties = ClockProperties(),
     val mail: MailProperties = MailProperties(),
@@ -78,6 +80,15 @@ data class KiwiFrameworkProperties(
         var pageSizeParameter: String = "_size",
         var sortParameter: String = "_sort",
     )
+
+    data class AnalyticalReportProperties(
+        /** Maximum number of rows of an analytical report, further rows are left out and the report is truncated */
+        var maxReportSize: Int = 10_000,
+    ) {
+        init {
+            require(maxReportSize >= 1) { "kiwi.analytical-report.max-report-size must be at least 1" }
+        }
+    }
 
     data class FieldsetValidationProperties(
         var noCycles: Boolean = true,
@@ -159,11 +170,44 @@ data class KiwiFrameworkProperties(
         var httpBasicRealmName: String = "Kiwi Management-Security",
         var permitAllEndpoints: Set<String> = setOf("health"),
     ) {
-        enum class ManagementPasswordEncoding { BCrypt, Plain }
+        companion object {
+            private val log = slf4j<ManagementSecurityProperties>()
+
+            /** BCrypt hash with its cost, like the pattern of Spring's `BCryptPasswordEncoder` */
+            private val BCRYPT_HASH = """\$2[aby]?\$(?<cost>\d\d)\$[./0-9A-Za-z]{53}""".toRegex()
+
+            /** Cost of `BCryptPasswordEncoder` by default */
+            private const val MIN_BCRYPT_COST = 10
+        }
+
+        enum class ManagementPasswordEncoding {
+            BCrypt {
+                override fun checkPassword(password: String) {
+                    val match = requireNotNull(BCRYPT_HASH.matchEntire(password)) {
+                        "Password kiwi.web.management-security.management-password is not a BCrypt hash," +
+                                " as required by kiwi.web.management-security.management-password-encoding=bcrypt"
+                    }
+
+                    val cost = match.groups["cost"]!!.value.toInt()
+                    if (cost < MIN_BCRYPT_COST) {
+                        log.warn(
+                            "Kiwi ManagementSecurity: BCrypt cost {} of the management password is below {}",
+                            cost, MIN_BCRYPT_COST,
+                        )
+                    }
+                }
+            },
+            Plain {
+                override fun checkPassword(password: String) = Unit
+            };
+
+            @Throws(IllegalArgumentException::class)
+            abstract fun checkPassword(password: String)
+        }
     }
 
     data class SecurityProperties(
-        /** Prefix removed from granted authorities to determine the roles of a user, empty to keep authorities as-is */
+        /** Prefix of the granted authorities that are roles of a user (removed from the role), empty for all authorities */
         var rolePrefix: String = "ROLE_",
     )
 

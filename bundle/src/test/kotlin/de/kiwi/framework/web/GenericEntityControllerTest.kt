@@ -740,6 +740,25 @@ class GenericEntityControllerTest {
         }
     }
 
+    @Test
+    fun listEntitiesInvalidColumnFilterValue() {
+        // An invalid date (DateTimeParseException) is rejected like other invalid filter values
+        mvc.get("/publication") {
+            queryParam("firstPublishedOn:gt", "not a date")
+        }.andExpect {
+            status { isBadRequest() }
+            content {
+                json(
+                    compareMode = JsonCompareMode.LENIENT,
+                    jsonContent = """{
+                        "message": "column-filter-conversion-failed",
+                        "arguments": {"reason": "invalid-value"}
+                    }""",
+                )
+            }
+        }
+    }
+
     private fun ResultActionsDsl.andExpectFieldQueryRestricted(fieldName: String, operation: String) = andExpect {
         status { isBadRequest() }
         content {

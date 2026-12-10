@@ -407,7 +407,7 @@ To use another transport, declare a `BackgroundTaskMessaging` bean.
   for the failed attempt), and the `Canceled` message is broadcast when the retry would have been due.
 - A running task is marked as canceled, and the worker executing it is signaled:
   It interrupts the handler's thread, invokes `onCancel` once the handler has stopped, and broadcasts `Canceled`.
-- A closed task can't be canceled anymore.
+- Canceling a closed task (completed, failed or canceled) has no effect, and returns `false`.
 
 `cancel` returns `true` if the worker executing the task received the signal.
 If the signal is lost (e.g. the worker's instance is unreachable), the worker still notices the cancellation within
@@ -798,7 +798,9 @@ When the application stops, the workers are unregistered from the queue first, s
 the web server has stopped (so requests still being processed can launch tasks). Running tasks may finish within the
 `shutdown-timeout`; tasks still running afterward are aborted: Their handler is interrupted, and the task fails with
 `background-task-worker-shutdown`, so it can be resumed (or it is retried, if `onFailure` requests a retry).
-Tasks that were delivered to the worker, but not started yet, fail as rejected.
+Tasks that were delivered to the worker, but not started yet, are left to other workers with the `rabbit-mq` queue: The
+broker re-queues them when the worker is unregistered, so the worker drops them right away. With the `local` queue,
+they are started within the `shutdown-timeout`, and fail as rejected afterward.
 
 ## Queue Providers
 
@@ -851,11 +853,19 @@ kiwi:
     categories:
       default: { }
       statistics: { max-queue-length: 100 }
+      # Tasks of this category may run up to 2 hours
+      exports: { consumer-timeout: 3h }
 ```
 
 The task-launch queues are durable quorum queues. If a task-launch queue already exists with another type (e.g. a
 classic queue) or other arguments (e.g. a changed `max-queue-length`), the application fails to start: Drain the queue
 (stop launching tasks, let the workers finish them) and delete it, so it is redeclared.
+
+A task's launch message is acknowledged when its execution has finished. RabbitMQ closes the channel of a consumer
+that doesn't acknowledge a message within its delivery acknowledgement timeout (`consumer_timeout`, 30 minutes by
+default), and redelivers all unacknowledged messages of that channel, including other tasks prefetched by the worker.
+For categories whose tasks may run longer, set `consumer-timeout` to more than the longest expected execution: It is
+declared as the queue argument `x-consumer-timeout`, overriding the broker's default for the queue.
 
 With publisher confirms enabled, launching a task fails if the broker doesn't confirm the message within
 `kiwi.background-task.queue.rabbit-mq.publish-confirm-timeout`, or rejects it because the category's queue is full
@@ -1050,6 +1060,7 @@ All properties have the prefix `kiwi.background-task`:
 | `queue.rabbit-mq.wait-for-reply-timeout`        | `10s`                  | Timeout for a worker to confirm a cancellation signal                      |
 | `queue.rabbit-mq.publish-confirm-timeout`       | `10s`                  | Timeout for the broker to confirm a task-launch message                    |
 | `categories.<name>.max-queue-length`            | unlimited              | Maximum number of pending tasks of the category                            |
+| `categories.<name>.consumer-timeout`            | broker default (30m)   | Delivery acknowledgement timeout, longer than the category's executions    |
 | `worker.enabled`                                | `false`                | Runs workers in this instance                                              |
 | `worker.instances[N].thread-mode`               | `single-thread`        | Executor of the worker, see ["Workers"](#workers)                          |
 | `worker.instances[N].max-concurrent-tasks`      | `1`                    | Maximum number of concurrent tasks (except `single-thread`)                |

@@ -2,12 +2,14 @@ package de.kiwi.framework.infrastructure.spring
 
 import de.kiwi.api.application.repository.JpaAccessControlExecutor
 import de.kiwi.api.domain.AccessControl
+import de.kiwi.api.domain.AccessControlBuilder
 import de.kiwi.api.domain.BaseEntity
 import de.kiwi.api.domain.EntityId
 import de.kiwi.api.domain.Roles
 import de.kiwi.api.domain.UserDescriptor
 import de.kiwi.api.domain.childAccess
 import jakarta.persistence.*
+import jakarta.persistence.criteria.JoinType
 import org.springframework.data.jpa.repository.EntityGraph
 import org.springframework.data.jpa.repository.JpaRepository
 import java.util.*
@@ -116,4 +118,27 @@ val ownedFolderAccess = AccessControl.where<ExecutorTestFolder> { root, user ->
 /** Grants access to documents in folders accessible to the user, checked within an `EXISTS` subquery */
 val folderDocumentAccess = ownedFolderAccess.childAccess<ExecutorTestFolder, ExecutorTestDocument> { document ->
     document[ExecutorTestDocument_.folder]
+}
+
+/** User entity for access rules defined by a user relation ([AccessControlBuilder.byUserRelation]) */
+@Entity
+@Table(name = "executor_test_account")
+class ExecutorTestAccount(
+    @Id
+    @Column(name = "user_id", nullable = false)
+    val userId: Long,
+)
+
+val executorTestAccountAccess = AccessControlBuilder.byUserRelation<ExecutorTestAccount> { account, user ->
+    equal(account[ExecutorTestAccount_.userId], user.userId)
+}
+
+/**
+ * Grants access to documents of folders owned by the user, and to documents without folder, joining the folder with
+ * [crossCorrelatedJoin][de.kiwi.api.domain.AccessControlContext.crossCorrelatedJoin]: a `LEFT` join of the caller's
+ * query with an `on` condition must not be reused, as it yields `null` folders for documents of other folders.
+ */
+val ownedOrUnfiledDocumentAccess = executorTestAccountAccess<ExecutorTestDocument> { document, account ->
+    val folder = document.crossCorrelatedJoin(ExecutorTestDocument_.folder, JoinType.LEFT)
+    or(isNull(folder), equal(folder[ExecutorTestFolder_.ownerId], account[ExecutorTestAccount_.userId]))
 }

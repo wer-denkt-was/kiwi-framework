@@ -392,38 +392,51 @@ abstract class AnalyticalReportQuery<E : Any> : Query<AnalyticalReport>(), Autho
         inline fun <E : Any, reified N : Number> averageWhere(selectAndFilter: CriteriaSelectAndFilter<E, N>) =
             aggregate<E, Double> {
                 val (value, filter) = selectAndFilter(this, it)
-                avg(conditionalValue(filter, value))
+                avg(conditionalValueOrNull(filter, value))
             }
 
         /**
          * Aggregate the minimum of the selected value: `MIN(<value>)`
          */
-        fun <E : Any> min(selectValue: CriteriaSelect<E, Number>) =
-            aggregate<E, Number> { min(selectValue(this, it)) }
+        inline fun <E : Any, reified N : Number> min(selectValue: CriteriaSelect<E, N>) =
+            aggregate<E, N> { min(selectValue(this, it)) }
 
         /**
          * Aggregate the minimum of the selected value where the filter applies: `MIN(<value>) FILTER (WHERE <filter>)`
          */
-        fun <E : Any> minWhere(selectAndFilter: CriteriaSelectAndFilter<E, Number>) =
-            aggregate<E, Number> {
+        inline fun <E : Any, reified N : Number> minWhere(selectAndFilter: CriteriaSelectAndFilter<E, N>) =
+            aggregate<E, N> {
                 val (value, filter) = selectAndFilter(this, it)
-                min(conditionalValue(filter, value))
+                min(conditionalValueOrNull(filter, value))
             }
 
         /**
          * Aggregate the maximum of the selected value: `MAX(<value>)`
          */
-        fun <E : Any> max(selectValue: CriteriaSelect<E, Number>) =
-            aggregate<E, Number> { max(selectValue(this, it)) }
+        inline fun <E : Any, reified N : Number> max(selectValue: CriteriaSelect<E, N>) =
+            aggregate<E, N> { max(selectValue(this, it)) }
 
         /**
          * Aggregate the maximum of the selected value where the filter applies: `MAX(<value>) FILTER (WHERE <filter>)`
          */
-        fun <E : Any> maxWhere(selectAndFilter: CriteriaSelectAndFilter<E, Number>) =
-            aggregate<E, Number> {
+        inline fun <E : Any, reified N : Number> maxWhere(selectAndFilter: CriteriaSelectAndFilter<E, N>) =
+            aggregate<E, N> {
                 val (value, filter) = selectAndFilter(this, it)
-                max(conditionalValue(filter, value))
+                max(conditionalValueOrNull(filter, value))
             }
+
+        /**
+         * Create an expression that returns the given expression when the predicate is true, or `NULL` otherwise:
+         * Aggregate functions like `AVG`, `MIN` and `MAX` ignore `NULL`, so rows not matching the predicate don't
+         * contribute to them (unlike zero, which [conditionalValue] returns, suitable for `SUM` and `COUNT`).
+         */
+        inline fun <reified N : Number> CriteriaBuilder.conditionalValueOrNull(
+            predicate: Predicate,
+            value: Expression<N>,
+        ): Expression<N> =
+            selectCase<Boolean, N>(predicate)
+                .`when`(literal(true), value)
+                .otherwise(nullLiteral(N::class.javaObjectType))
 
         /**
          * Create an expression that returns the given expression when the predicate is true, or zero otherwise.

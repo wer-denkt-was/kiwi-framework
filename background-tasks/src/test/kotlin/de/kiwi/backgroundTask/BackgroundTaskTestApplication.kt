@@ -1,5 +1,9 @@
 package de.kiwi.backgroundTask
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import de.kiwi.api.application.event.EventSubscriber
 import de.kiwi.api.backgroundTask.*
 import de.kiwi.api.domain.DomainEvent
@@ -58,6 +62,13 @@ class BackgroundTaskTestApplication {
 
     @Bean
     fun cooperativeTaskHandler(invocations: TaskInvocations) = CooperativeTaskHandler(invocations)
+
+    @Bean
+    fun slowFailureCallbacks() = SlowFailureCallbacks()
+
+    @Bean
+    fun slowFailureTaskHandler(invocations: TaskInvocations, callbacks: SlowFailureCallbacks) =
+        SlowFailureTaskHandler(invocations, callbacks)
 }
 
 // --- Task Requests ---
@@ -95,6 +106,9 @@ data class MailingTaskRequest(
     val delayPerMailMs: Long = 0,
     val retryDelayMs: Long? = null,
 ) : BackgroundTaskRequest()
+
+/** Request failing immediately, whose failure callback waits until the test releases it */
+data class SlowFailureTaskRequest(val value: Int) : BackgroundTaskRequest()
 
 /** Request running until it notices its cancellation via the context status, without being interrupted */
 data class CooperativeTaskRequest(val maxDurationMs: Long) : BackgroundTaskRequest()
@@ -304,4 +318,38 @@ class MailingEventSubscriber(private val sentMails: SentMails) : EventSubscriber
         sentMails.recordEvent(event)
         return DomainResult(Unit, emptyList())
     }
+}
+
+/** Failure callbacks of [SlowFailureTaskHandler] by task handle, released by the test */
+class SlowFailureCallbacks {
+    class Callback {
+        val entered = CountDownLatch(1)
+        val released = AtomicBoolean(false)
+        /** Whether the executing thread was interrupted when the callback was released */
+        val interrupted = CompletableFuture<Boolean>()
+    }
+
+    private val callbacks = ConcurrentHashMap<UUID, Callback>()
+
+    fun callbackFor(taskHandle: UUID): Callback = callbacks.computeIfAbsent(taskHandle) { Callback() }
+}
+
+class SlowFailureTaskHandler(
+    invocations: TaskInvocations,
+    private val callbacks: SlowFailureCallbacks,
+) : RecordingTaskHandler<SlowFailureTaskRequest>(invocations) {
+
+    override fun handle(request: SlowFailureTaskRequest, context: BackgroundTaskContext): DomainResult<Unit> {
+        recordHandle(context)
+        throw IllegalStateException("Slow failure ${request.value}")
+    }
+
+    override fun onFailure(request: SlowFailureTaskRequest, exception: Exception, context: BackgroundTaskContext) =
+        super.onFailure(request, exception, context).also {
+            val callback = callbacks.callbackFor(context.taskHandle)
+            callback.entered.countDown()
+            // Wait without clearing an interrupt of the thread (parking returns immediately if interrupted)
+            while (!callback.released.get()) LockSupport.parkNanos(1_000_000)
+            callback.interrupted.complete(Thread.currentThread().isInterrupted)
+        }
 }

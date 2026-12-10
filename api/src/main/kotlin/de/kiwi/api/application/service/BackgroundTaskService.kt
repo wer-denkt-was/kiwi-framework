@@ -47,9 +47,10 @@ interface BackgroundTaskService {
      * - If the task is running, the function returns after the cancellation signal is *confirmed* by the worker
      *   running the background task, which interrupts the task's execution.
      *
-     * Throws an exception if the given [taskHandle] does not exist, or the task has already been completed or failed.
+     * Throws an exception if the given [taskHandle] does not exist. Canceling a task that has been closed already
+     * (completed, failed or canceled) has no effect, e.g. if the task completed concurrently.
      * @return `true` if the task cancellation was received by the worker running the task, `false` if the task was not
-     * running yet, has already been canceled, or the worker did not confirm the signal.
+     * running yet, has already been closed, or the worker did not confirm the signal.
      */
     fun cancel(taskHandle: UUID, user: UserDescriptor): Boolean
 

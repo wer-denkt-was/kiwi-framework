@@ -277,6 +277,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-liquibase")
     implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
     implementation("tools.jackson.module:jackson-module-kotlin")
 
     // (6) Annotation processors: configuration property metadata, and the static JPA metamodel

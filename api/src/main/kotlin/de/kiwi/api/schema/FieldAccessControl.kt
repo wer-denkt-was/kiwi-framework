@@ -2,7 +2,6 @@ package de.kiwi.api.schema
 
 import de.kiwi.api.application.service.UserDescriptorProvider
 import de.kiwi.api.domain.UserDescriptor
-import de.kiwi.api.schema.FieldAccessControl.Companion.invoke
 import de.kiwi.api.schema.FieldAccessControl.Requirement
 import de.kiwi.api.util.slf4j
 
@@ -177,10 +176,6 @@ typealias FieldAccessControlPredicate<E> = (context: FieldAccessControl.Context<
  */
 typealias FieldAccessRequirementBuilder<E> = FieldAccessRequirements<E>.() -> Unit
 
-fun interface FieldAccessUserContext {
-    fun fieldAccessUserDescriptor(): UserDescriptor
-}
-
 interface FieldAccessRequirements<E : Any> {
 
     fun add(column: ColumnField<E, *, *>)
@@ -268,14 +263,18 @@ private class GatheringDummyContext<E : Any> : FieldAccessControl.Context<E> {
     @Suppress("UNCHECKED_CAST")
     fun gatherRequirements(): List<Requirement<E>> {
         return buildList(capacity = columns.size + toOneRelations.size) {
-            addAll(columns.map { column ->
-                Requirement.Column(column)
-            })
-            addAll(toOneRelations.map { (toOne, child) ->
-                toOne as ToOneField<E, Any>
-                child as GatheringDummyContext<Any>
-                Requirement.Relation(toOne, child.gatherRequirements())
-            })
+            addAll(
+                columns.map { column ->
+                    Requirement.Column(column)
+                },
+            )
+            addAll(
+                toOneRelations.map { (toOne, child) ->
+                    toOne as ToOneField<E, Any>
+                    child as GatheringDummyContext<Any>
+                    Requirement.Relation(toOne, child.gatherRequirements())
+                },
+            )
         }
     }
 
@@ -285,9 +284,9 @@ private class GatheringDummyContext<E : Any> : FieldAccessControl.Context<E> {
     }
 
     override fun <R> getOrNull(toOne: ToOneField<E, R>): FieldAccessControl.Context<R & Any> {
-        val childContext = GatheringDummyContext<R & Any>()
-        toOneRelations[toOne] = childContext
-        return childContext
+        val childContext = toOneRelations.getOrPut(toOne) { GatheringDummyContext<R & Any>() }
+        @Suppress("UNCHECKED_CAST")
+        return childContext as FieldAccessControl.Context<R & Any>
     }
 
     override fun <C : E> downcast(subtype: SubtypeField<E, C, C>): FieldAccessControl.Context<C> {

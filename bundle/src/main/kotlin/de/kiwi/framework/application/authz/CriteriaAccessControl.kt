@@ -119,7 +119,7 @@ private class CriteriaAccessControlContext(
         return this
             .takeIf { isCorrelated }
             ?.correlationParent?.joins
-            ?.find { (it.attribute == attribute) && (it.joinType == joinType) }
+            ?.find { (it.attribute == attribute) && (it.joinType == joinType) && it.isReusable() }
             ?.let { accessControlSubquery.correlate(it as Join<X, Y>) }
             ?: this.join(attribute, joinType)
     }
@@ -132,8 +132,15 @@ private class CriteriaAccessControlContext(
         return this
             .takeIf { isCorrelated }
             ?.correlationParent?.joins
-            ?.find { (it.attribute.name == attributeName) && (it.joinType == joinType) }
+            ?.find { (it.attribute.name == attributeName) && (it.joinType == joinType) && it.isReusable() }
             ?.let { accessControlSubquery.correlate(it as Join<X, Y>) }
             ?: this.joinIncludingSubtypes(attributeName, joinType)
     }
 }
+
+/**
+ * Only joins without an `on` condition can be reused by [CriteriaAccessControlContext.crossCorrelatedJoin]:
+ * an `on` condition restricts the joined rows (a `LEFT` join yields `null` for rows not matching the condition),
+ * which would change the access decision.
+ */
+private fun Join<*, *>.isReusable(): Boolean = on == null

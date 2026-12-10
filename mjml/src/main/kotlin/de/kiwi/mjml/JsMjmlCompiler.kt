@@ -4,13 +4,10 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.InitializingBean
 import org.springframework.core.io.Resource
 import java.io.Closeable
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.LinkedBlockingQueue
+import java.time.Duration
+import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 import org.graalvm.polyglot.Context as JsContext
 import org.graalvm.polyglot.Engine as JsEngine
@@ -27,15 +24,43 @@ private val log = LoggerFactory.getLogger(JsMjmlCompiler::class.java)!!
  * JS contexts are single-threaded, so compile-requests are queued and processed by the next idle worker.
  * Workers load the MJML compiler in the background, so the application startup is not blocked;
  * requests submitted in the meantime stay queued until the first worker is ready.
+ * A compilation running longer than the [compileTimeout] (e.g. a pathological template) is interrupted, so it doesn't
+ * block its worker.
  */
 internal class JsMjmlCompiler(
     private val jsResource: Resource,
     private val fonts: Map<String, String>,
     private val poolSize: Int = 1,
-    private val shutdownTimeout: Duration = 5.seconds,
+    private val shutdownTimeout: Duration = Duration.ofSeconds(5),
+    private val compileTimeout: Duration = Duration.ofSeconds(10),
 ) : MjmlCompiler, InitializingBean, Closeable {
+
+    /** Job compiling an MJML template, picked up by a [Worker] */
     private class CompileJob(val mjml: String) {
+        /** Completes with the worker executing the job, once it has been picked up */
+        val started = CompletableFuture<Worker>()
+
+        /** Completes with the compilation result, once the MJML template has been compiled */
         val result = CompletableFuture<String>()
+    }
+
+    /** JS context of a worker thread, and the [job][CompileJob] it is executing, guarded by the worker itself */
+    private class Worker(val context: JsContext) {
+        @JvmField
+        @Volatile
+        var currentJob: CompileJob? = null
+
+        inline fun acceptJob(job: CompileJob, execute: () -> String) {
+            try {
+                synchronized(this) { currentJob = job }
+                job.started.complete(this)
+                job.result.complete(execute())
+            } catch (ex: Exception) {
+                job.result.completeExceptionally(ex)
+            } finally {
+                synchronized(this) { currentJob = null }
+            }
+        }
     }
 
     private val jobs = LinkedBlockingQueue<CompileJob>()
@@ -62,7 +87,7 @@ internal class JsMjmlCompiler(
             .build()
 
         log.info("Loading MJML compiler from $jsResource with $poolSize worker(s) ...")
-        activeWorkers.set(poolSize)
+        activeWorkers.set(poolSize) // Number of active workers can't grow throughout compiler lifetime
         workers = List(poolSize) { index ->
             Thread.ofPlatform()
                 .name("mjml-compiler-$index")
@@ -79,7 +104,7 @@ internal class JsMjmlCompiler(
 
         // Idle workers stop immediately, busy workers stop after completing their current job
         workers.forEach(Thread::interrupt)
-        workers.forEach { it.join(shutdownTimeout.inWholeMilliseconds) }
+        workers.forEach { it.join(shutdownTimeout.toMillis()) }
 
         // Cancels any execution of workers, which did not stop in time
         engine.close(/* cancelIfExecuting = */ true)
@@ -93,14 +118,37 @@ internal class JsMjmlCompiler(
         failure.get()?.let { failPendingJobs(it) }
 
         try {
-            return job.result.get()
+            // Wait for a worker to pick up the job (e.g. while the compiler is loaded at startup), then for its result
+            val worker = job.started.get()
+            try {
+                val timeoutMillis = compileTimeout.toMillis()
+                return job.result.get(timeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                interruptJob(worker, job)
+                throw MjmlException("MJML compilation timed out after $compileTimeout")
+            }
         } catch (ex: ExecutionException) {
-            val cause = ex.cause!!
-            throw cause as? MjmlException ?: MjmlException(cause.message ?: cause.toString(), cause)
+            val cause = ex.cause
+            throw cause as? MjmlException ?: MjmlException(cause?.message ?: cause.toString(), cause)
         } catch (ex: InterruptedException) {
             jobs.remove(job)
             Thread.currentThread().interrupt()
             throw MjmlException("Interrupted while waiting for MJML compilation", ex)
+        }
+    }
+
+    /**
+     * Interrupt the execution of the [job] by the [worker], if it is still executing it: The worker's context stays
+     * usable for the next jobs. The worker can't switch to another job meanwhile, as it is locked.
+     */
+    private fun interruptJob(worker: Worker, job: CompileJob) {
+        synchronized(worker) {
+            if (worker.currentJob !== job) return
+            try {
+                worker.context.interrupt(Duration.ofSeconds(5))
+            } catch (ex: TimeoutException) {
+                log.error("Interrupting MJML compilation timed out: {}", ex.message)
+            }
         }
     }
 
@@ -111,23 +159,24 @@ internal class JsMjmlCompiler(
                 val (mjml2html, loadTime) = measureTimedValue { loadCompiler(context) }
                 log.debug("Finished loading MJML compiler (worker '{}') in {}", workerName, loadTime)
 
+                val worker = Worker(context)
                 while (true) {
                     val job = jobs.take()
                     if (job.result.isDone) continue
-                    try {
-                        job.result.complete(executeCompilation(mjml2html, job.mjml))
-                    } catch (ex: Exception) {
-                        job.result.completeExceptionally(ex)
+                    worker.acceptJob(job) {
+                        executeCompilation(mjml2html, job.mjml)
                     }
                 }
             }
         } catch (_: InterruptedException) {
             // Worker has been stopped by close()
         } catch (ex: Exception) {
+            // Log exception unless the compiler itself is in failure state
             if (failure.get() == null) {
                 log.error("MJML compiler worker '$workerName' failed", ex)
             }
         } finally {
+            // Put compiler into failure state once no workers are available
             if (activeWorkers.decrementAndGet() == 0) {
                 setFailure(MjmlException("No MJML compiler worker available, see log for details"))
             }
@@ -170,6 +219,10 @@ internal class JsMjmlCompiler(
     }
 
     private fun failPendingJobs(exception: MjmlException) {
-        generateSequence { jobs.poll() }.forEach { it.result.completeExceptionally(exception) }
+        // Poll and fail pending jobs repeatedly until queue is empty
+        generateSequence { jobs.poll() }.forEach { job ->
+            job.started.completeExceptionally(exception)
+            job.result.completeExceptionally(exception)
+        }
     }
 }

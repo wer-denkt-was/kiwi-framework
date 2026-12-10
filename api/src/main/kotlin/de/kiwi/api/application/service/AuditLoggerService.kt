@@ -26,10 +26,13 @@ interface AuditLoggerService {
     }
 
     /**
-     * Implementation of [AuditLoggerService] printing [Auditable] events to the console log
+     * Implementation of [AuditLoggerService] printing [Auditable] events to the console log.
+     * Events with the severity [Disabled][Auditable.Severity.Disabled] are not logged: Their details may contain
+     * client input not meant to be logged, e.g. the rejected value of a failed validation.
      */
     class Console(private val serializeDetails: (Any) -> String = Any::toString) : AuditLoggerService {
         override fun auditLog(event: Auditable, user: UserDescriptor) {
+            if (event.severity == Auditable.Severity.Disabled) return
             val timestamp = event.occurredOn.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
             val details = event.details?.let { serializeDetails(it) }
             log.info("AuditLog [$timestamp ${user.username}] ${event.eventName}: $details")
@@ -37,10 +40,12 @@ interface AuditLoggerService {
     }
 
     /**
-     * Implementation of [AuditLoggerService] delegating [Auditable] events to multiple delegate instances
+     * Implementation of [AuditLoggerService] delegating [Auditable] events to multiple delegate instances,
+     * except events with the severity [Disabled][Auditable.Severity.Disabled]
      */
     class Delegate(private val delegates: List<AuditLoggerService>) : AuditLoggerService {
         override fun auditLog(event: Auditable, user: UserDescriptor) {
+            if (event.severity == Auditable.Severity.Disabled) return
             delegates.forEach { it.auditLog(event, user) }
         }
     }

@@ -3,6 +3,7 @@ package de.kiwi.framework.web
 import de.kiwi.framework.KiwiFrameworkProperties
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Sort
 import org.springframework.mock.web.MockHttpServletRequest
@@ -23,6 +24,12 @@ class PaginationResolverTest {
         assertEquals(PageRequest.of(0, 20), resolve())
         assertEquals(PageRequest.of(0, 100), resolve("_page" to "-1", "_size" to "1000"))
         assertEquals(PageRequest.of(2, 20), resolve("_page" to "2", "_size" to "0"))
+    }
+
+    @Test
+    fun pageBeyondMaximumOffsetIsRejected() {
+        assertEquals(PageRequest.of(21474836, 100), resolve("_page" to "21474836", "_size" to "100"))
+        assertThrows<PageOutOfRange> { resolve("_page" to "2147483647", "_size" to "100") }
     }
 
     @Test

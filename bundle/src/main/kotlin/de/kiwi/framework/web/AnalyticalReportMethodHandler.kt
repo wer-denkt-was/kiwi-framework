@@ -1,10 +1,13 @@
 package de.kiwi.framework.web
 
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.module.kotlin.readValue
 import de.kiwi.api.application.query.QueryBus
 import de.kiwi.api.application.service.UserDescriptorProvider
+import de.kiwi.api.domain.Auditable
+import de.kiwi.api.domain.DomainException
 import de.kiwi.api.domain.EntityMismatchedInput
 import de.kiwi.api.olap.AnalyticalReportQuery
 import de.kiwi.api.olap.Slice
@@ -67,12 +70,33 @@ class AnalyticalReportMethodHandler(
                 .filter { (name, _) -> query.fields.dimensionAvailable(name) }
                 .associate { (name, sliceValues) ->
                     name to (sliceValues.singleOrNull()
-                        ?.let { singleSliceValue -> objectMapper.readValue<Slice>(singleSliceValue) }
-                        ?: Slice(and = sliceValues.map { objectMapper.readValue<Slice>(it) }))
+                        ?.let { singleSliceValue -> parseSlice(name, singleSliceValue) }
+                        ?: Slice(and = sliceValues.map { parseSlice(name, it) }))
                 }
         } catch (ex: MismatchedInputException) {
             val mismatchedFields = ex.path.map { it.description }
             throw EntityMismatchedInput(ex.targetType, mismatchedFields)
         }
+    }
+
+    /** Parse a slice parameter, which must be a JSON `Slice` object */
+    private fun parseSlice(dimension: String, sliceValue: String): Slice {
+        try {
+            return objectMapper.readValue<Slice>(sliceValue)
+        } catch (ex: MismatchedInputException) {
+            throw ex
+        } catch (_: JacksonException) {
+            // Malformed JSON, e.g. a plain value: The parser's message isn't disclosed to the client
+            throw InvalidReportSlice(dimension)
+        }
+    }
+
+    /** The slice parameter of a report dimension is not valid JSON */
+    data class InvalidReportSlice(val dimension: String) : DomainException(
+        status = Status.BadRequest,
+        code = "invalid-report-slice",
+        args = mapOf("dimension" to dimension),
+    ) {
+        override val severity = Auditable.Severity.Disabled
     }
 }

@@ -1,5 +1,6 @@
 package de.kiwi.api.schema
 
+import de.kiwi.api.domain.UserDescriptor
 import org.hamcrest.Matcher
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.*
@@ -161,6 +162,44 @@ class QueryFieldsetTest {
         val result = MyEntityFieldsets.default.extract(instance)
         println("MyEntity::default -> $result")
         //TODO: Assert that extraction data is correct
+    }
+
+    @Test
+    fun extractDeniedFieldsLikeTheQueryEngine() {
+        val instance = MyEntity(
+            id = MyId(123L),
+            foo = "Secret",
+            bar = 999,
+            baz = true,
+            date = LocalDate.parse("1996-03-28"),
+            qux = NestedQux(first = "Hello World", second = "Goodbye Moon"),
+        ).apply {
+            children.add(MyChild(id = ChildId(9001L), parent = this, message = "Hidden child"))
+        }
+
+        val fieldset = DeniedFieldsSchema.buildFieldset {
+            include(DeniedFieldsSchema.id, DeniedFieldsSchema.foo)
+            includeToMany(DeniedFieldsSchema.children, MyChildFieldsets.short)
+        }
+
+        // Denied fields are included as null (columns) and empty lists (to-many relations), not omitted
+        @Suppress("UNCHECKED_CAST")
+        val result = fieldset.extract(instance, UserDescriptor.SYSTEM) as Map<String, Any?>
+        assertThat(result.keys, containsInAnyOrder("id", "foo", "children"))
+        assertThat(result["foo"], nullValue())
+        assertThat(result["children"] as List<*>, empty())
+    }
+}
+
+/** Schema denying access to the `foo` column and the `children` relation */
+private object DeniedFieldsSchema : EntitySchema<MyEntity>() {
+    val id by entityId()
+    val foo by column(MyEntity::foo)
+    val children by toMany(MyEntity::children, MyChildSchema)
+
+    override fun fieldAccessControl(field: EntitySchemaField<MyEntity>): FieldAccessControl<MyEntity>? = when (field) {
+        foo, children -> FieldAccessControl { _, _ -> false }
+        else -> null
     }
 }
 

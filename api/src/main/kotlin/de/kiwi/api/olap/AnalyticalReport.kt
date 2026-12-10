@@ -5,8 +5,12 @@ package de.kiwi.api.olap
  * Instances of this class are created by handling an [AnalyticalReportQuery].
  */
 data class AnalyticalReport(
+    /** Names of the dimensions and metrics of the columns */
     val headers: List<String>,
+    /** Rows of dimension and metric values */
     val body: List<List<*>>,
+    /** `true` if the report has more rows than the maximum report size, which are left out of the [body] */
+    val truncated: Boolean = false,
 )
 
 /**

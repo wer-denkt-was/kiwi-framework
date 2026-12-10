@@ -25,7 +25,16 @@ class BasicQueryBus(private val enableCaching: Boolean) : QueryBus.Configurable 
         return typedHandler.handle(query, user)
     }
 
-    private fun findHandler(query: Query<*>): QueryHandler<*, *> = handlers
-        .find { it.canHandle(query) }
-        ?: throw AssertionError("Missing QueryHandler for ${query.javaClass.name}")
+    /** Find the single handler of the query, failing if there is none, or several handlers match it */
+    private fun findHandler(query: Query<*>): QueryHandler<*, *> {
+        val matchingHandlers = handlers.filter { it.canHandle(query) }
+        return when (matchingHandlers.size) {
+            0 -> throw AssertionError("Missing QueryHandler for ${query.javaClass.name}")
+            1 -> matchingHandlers.single()
+            else -> throw IllegalStateException(
+                "Ambiguous QueryHandlers for ${query.javaClass.name}: " +
+                    matchingHandlers.joinToString { it.javaClass.name },
+            )
+        }
+    }
 }

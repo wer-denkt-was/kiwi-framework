@@ -5,7 +5,11 @@ import de.kiwi.api.application.service.EntityTypeProvider
 import de.kiwi.api.domain.AccessControl
 import de.kiwi.api.domain.EntityId
 import de.kiwi.api.domain.UserDescriptor
+import de.kiwi.api.olap.AnalyticalReportQuery
+import de.kiwi.api.olap.CriteriaFilter
+import de.kiwi.api.olap.CriteriaSelect
 import de.kiwi.api.olap.Slice
+import de.kiwi.api.olap.filter
 import de.kiwi.framework.SpringBootApplicationWithoutKiwi
 import de.kiwi.framework.infrastructure.generic.*
 import jakarta.persistence.EntityManager
@@ -13,6 +17,9 @@ import jakarta.persistence.PersistenceContext
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.*
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
@@ -55,6 +62,9 @@ class AnalyticalReportQueryHandlerTest {
 
     @Autowired
     private lateinit var handler: AnalyticalReportQueryHandler
+
+    @Autowired
+    private lateinit var entityTypeProvider: EntityTypeProvider
 
     private lateinit var publisher1: Publisher
     private lateinit var publisher2: Publisher
@@ -168,6 +178,40 @@ class AnalyticalReportQueryHandlerTest {
     }
 
     @Test
+    fun conditionalAggregatesIgnoreRowsNotMatchingTheFilter() {
+        // Books were first published 1996 to 1999, magazines 1998 to 2001
+        val query = PublicationYearReportQuery().apply {
+            metrics.addAll(listOf("averageBookYear", "minBookYear", "maxBookYear", "bookYearSum"))
+        }
+
+        val report = handler.handle(query, UserDescriptor.SYSTEM)
+        println("[*]> ${report.headers} = ${report.body}")
+        val (average, min, max, sum) = report.body.single()
+        assertEquals(1997.5, (average as Number).toDouble(), 0.001)
+        assertEquals(1996, (min as Number).toInt())
+        assertEquals(1999, (max as Number).toInt())
+        assertEquals(1996 + 1997 + 1997 + 1998 + 1998 + 1999, (sum as Number).toInt())
+    }
+
+    @Test
+    fun reportIsTruncatedToMaxReportSize() {
+        fun publisherQuery() = PublicationReportQuery().apply {
+            dimensions.add("publisherName")
+            metrics.add("total")
+        }
+
+        val complete = handler.handle(publisherQuery(), UserDescriptor.SYSTEM)
+        assertTrue(complete.body.size > 1) { "Expected several rows: ${complete.body}" }
+        assertFalse(complete.truncated)
+
+        val limitedHandler = AnalyticalReportQueryHandler(DefaultConversionService(), entityTypeProvider, maxReportSize = 1)
+        limitedHandler.entityManager = entityManager
+        val truncated = limitedHandler.handle(publisherQuery(), UserDescriptor.SYSTEM)
+        assertEquals(1, truncated.body.size)
+        assertTrue(truncated.truncated)
+    }
+
+    @Test
     fun handleWithAccessControl() {
         val query = PublicationReportQueryWithAccessControl().apply {
             // Only allow access to publishers 1 and 3, **not** to publisher 2
@@ -220,4 +264,23 @@ private object NonAdminUser : UserDescriptor {
     override val authenticated = true
     override val roles = emptySet<String>()
     override val principal = null
+}
+
+/** Conditional aggregates of the publication year, filtered to books */
+class PublicationYearReportQuery : AnalyticalReportQuery<Publication>() {
+    override val root = Publication_.class_!!
+
+    private val publishedYear = CriteriaSelect<Publication, Int> { publication ->
+        function("YEAR", Int::class.java, publication[Publication_.firstPublishedOn])
+    }
+    private val isBook = CriteriaFilter<Publication> { publication -> equal(publication.type(), Book::class.java) }
+
+    override val fields by defineFields {
+        metric("averageBookYear", averageWhere(publishedYear filter isBook))
+        metric("minBookYear", minWhere(publishedYear filter isBook))
+        metric("maxBookYear", maxWhere(publishedYear filter isBook))
+        metric("bookYearSum", sumWhere(publishedYear filter isBook))
+    }
+
+    override fun preAuthorize(user: UserDescriptor) {}
 }

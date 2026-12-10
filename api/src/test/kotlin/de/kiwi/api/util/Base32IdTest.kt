@@ -38,6 +38,18 @@ class Base32IdTest {
     }
 
     @Test
+    fun emptyAndNonAsciiAreInvalid() {
+        val base32 = Base32Id(bits = 60, reverse = false)
+        assertFalse(base32.isValid(""))
+        assertThrows(InvalidBase32Decode::class.java) { base32.decode("") }
+
+        // U+0131 (dotless i) has the lower 8 bits of '1', which it aliased before
+        assertTrue(base32.isValid("1"))
+        assertFalse(base32.isValid("\u0131"))
+        assertThrows(InvalidBase32Decode::class.java) { base32.decode("\u0131") }
+    }
+
+    @Test
     fun decodeInvalidChars() {
         assertThrows(InvalidBase32Decode::class.java) {
             Base32Id(bits = 63, reverse = false).decode("ÎŊǛÁłÌð")

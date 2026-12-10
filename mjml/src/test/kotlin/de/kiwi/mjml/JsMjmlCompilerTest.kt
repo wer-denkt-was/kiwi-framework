@@ -2,14 +2,13 @@ package de.kiwi.mjml
 
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.*
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.BeforeAll
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import org.junit.jupiter.api.assertThrows
+import org.intellij.lang.annotations.Language
+import org.junit.jupiter.api.*
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.core.io.Resource
+import java.time.Duration
 import java.util.concurrent.Executors
 
 @Timeout(60)
@@ -50,7 +49,7 @@ class JsMjmlCompilerTest {
                 "<html",
                 "Hello World!",
                 "</html>",
-            )
+            ),
         )
 
         // HTML output must *not* contain a reference to Google Fonts without explicit configuration properties
@@ -89,6 +88,31 @@ class JsMjmlCompilerTest {
             // Queued requests must fail, instead of waiting for a worker forever
             assertThrows<MjmlException> { brokenCompiler.compile(mjmlText) }
             assertThrows<MjmlException> { brokenCompiler.compile(mjmlText) }
+        }
+    }
+
+    @Test
+    fun longCompilationIsInterrupted() {
+        // Stand-in for the MJML compiler, which never returns for the template "loop"
+        @Language("JavaScript")
+        val loopingScript = """
+            globalThis.MJML = {
+                mjml2html: function (mjml) {
+                    if (mjml === 'loop') { while (true) {} }
+                    return Promise.resolve({ html: mjml });
+                }
+            };
+            """.trimIndent()
+
+        val loopingCompiler = ByteArrayResource(loopingScript.toByteArray())
+        JsMjmlCompiler(loopingCompiler, fonts = emptyMap(), compileTimeout = Duration.ofMillis(300)).use { compiler ->
+            compiler.afterPropertiesSet()
+            assertEquals("ready", compiler.compile("ready"))
+
+            assertThrows<MjmlException> { compiler.compile("loop") }
+
+            // The worker's context stays usable
+            assertEquals("next", compiler.compile("next"))
         }
     }
 

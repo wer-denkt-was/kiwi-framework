@@ -16,7 +16,7 @@ private val RELEASE_CHECKOUT = "release/.*"
 private val RELEASE_CANDIDATE_CHECKOUT = "rc/.*"
 private val MAIN_PATTERN = $$"${describe.tag.version}-${describe.distance}${dirty.snapshot}"
 private val RC_PATTERN = $$"${describe.tag.version}-RC-${describe.tag.rc}-${describe.distance}${dirty.snapshot}"
-private val HEAD_PATTERN = $$"${describe.tag.version}-HEAD-${commit.short}${dirty.snapshot}"
+private val HEAD_PATTERN = $$"${describe.tag.version}-HEAD-${commit.short}-SNAPSHOT"
 
 // Apply version from Git repository refs
 gitVersioning.apply {
@@ -49,8 +49,26 @@ gitVersioning.apply {
     }
 }
 
-// Remove trailing "-0" (distance from tag) on exact match
-version = version.let { it as? String }?.removeSuffix("-0") ?: version
+// Normalize the version from the Git refs, see normalizeGitVersion
+version = normalizeGitVersion(version.toString())
+
+private val versionDistanceRegex = """^(?<base>.+)-(?<distance>\d+)(?<snapshot>-SNAPSHOT)?$""".toRegex()
+
+fun normalizeGitVersion(gitVersion: String): String {
+    if ("-HEAD-" in gitVersion) {
+        return gitVersion
+    }
+
+    val match = versionDistanceRegex.matchEntire(gitVersion) ?: return gitVersion
+    val base = match.groups["base"]!!.value
+    val distance = match.groups["distance"]!!.value.toInt()
+    val snapshot = match.groups["snapshot"] != null
+    return when (distance) {
+        0 if !snapshot -> base
+        0 -> "$base-SNAPSHOT"
+        else -> "$base-$distance-SNAPSHOT"
+    }
+}
 
 // Create all-components bundle zip for publishing packaged distributions
 tasks.register<Zip>("bundleAllComponentsMavenCentralArchive") {

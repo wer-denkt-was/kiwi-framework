@@ -7,8 +7,10 @@ import de.kiwi.api.domain.Query
 import de.kiwi.api.domain.UserDescriptor
 import de.kiwi.framework.testUserDescriptor
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.*
 
 class QueryBusTest {
@@ -49,6 +51,15 @@ class QueryBusTest {
     }
 
     @Test
+    fun ambiguousHandlersFail() {
+        queryBus.register(OtherGreetingQueryHandler())
+        val exception = assertThrows<IllegalStateException> {
+            queryBus.resolve(GreetingQuery(Locale.ENGLISH), testUserDescriptor(username = "test"))
+        }
+        assertTrue("Ambiguous QueryHandlers" in exception.message.orEmpty()) { exception.message }
+    }
+
+    @Test
     fun cacheHitRate() {
         val user = testUserDescriptor(username = "test")
         queryBus.resolve(IdentityQuery(1), user)
@@ -71,6 +82,10 @@ private class IdentityQueryHandler<T> : QueryHandler<IdentityQuery<T>, T> {
 }
 
 private class GreetingQuery(val locale: Locale) : Query<String>()
+
+private class OtherGreetingQueryHandler : QueryHandler<GreetingQuery, String> {
+    override fun handle(query: GreetingQuery, user: UserDescriptor) = "Hi"
+}
 
 private class GreetingQueryHandler : QueryHandler<GreetingQuery, String> {
     override fun handle(query: GreetingQuery, user: UserDescriptor): String {

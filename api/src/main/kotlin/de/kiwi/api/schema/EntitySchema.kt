@@ -598,21 +598,6 @@ sealed class EntitySchemaField<E : Any> {
     abstract val fieldName: String
     abstract val parentSchema: EntitySchema<E>
     abstract val nullable: Boolean
-
-    override fun equals(other: Any?): Boolean = when {
-        this === other -> true
-        other == null -> false
-        other !is EntitySchemaField<*> -> false
-        javaClass != other.javaClass -> false
-        else -> (fieldName == other.fieldName) &&
-                (parentSchema.entityClass == other.parentSchema.entityClass)
-    }
-
-    override fun hashCode(): Int {
-        var result = parentSchema.entityClass.hashCode()
-        result = 31 * result + fieldName.hashCode()
-        return result
-    }
 }
 
 /**

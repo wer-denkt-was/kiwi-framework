@@ -231,9 +231,11 @@ private object FieldsetParserErrorListener : BaseErrorListener() {
 
 private fun parseFieldsString(fields: String): FieldsetRef {
     val lexer = DynamicFieldsetGrammarLexer(CharStreams.fromString(fields))
+    lexer.removeErrorListeners()
     lexer.addErrorListener(FieldsetParserErrorListener)
 
     val parser = DynamicFieldsetGrammarParser(CommonTokenStream(lexer))
+    parser.removeErrorListeners()
     parser.addErrorListener(FieldsetParserErrorListener)
 
     val rootFieldset = parser.root()!!.fieldset()!!

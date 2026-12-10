@@ -69,7 +69,7 @@ abstract class EntityId(value: Long) : Serializable, Comparable<EntityId> {
         inline fun <reified ID : EntityId> fromValue(value: Long) = fromValue(value, ID::class.java)
 
         /**
-         * Wrap an entity ID of the given generic type [ID] from a numeric or base32-encoded [String] value.
+         * Wrap an entity ID of the given generic type [ID] from its base32-encoded [String] value.
          */
         inline fun <reified ID : EntityId> fromString(string: String) = fromString(string, ID::class.java)
 
@@ -83,7 +83,8 @@ abstract class EntityId(value: Long) : Serializable, Comparable<EntityId> {
         }
 
         /**
-         * Wrap an entity ID of the given [idType] class from a numeric or base32-encoded [String] value.
+         * Wrap an entity ID of the given [idType] class from its base32-encoded [String] value (see [Snowflake.encode]).
+         * @throws IllegalArgumentException if the string is not a valid ID, e.g. empty or with non-ASCII characters
          */
         @JvmStatic
         fun <ID : EntityId> fromString(string: String, idType: Class<ID>): ID {
@@ -101,7 +102,7 @@ abstract class EntityId(value: Long) : Serializable, Comparable<EntityId> {
         }
 
         /**
-         * Wrap an anonymous [EntityId] class from a numeric or base32-encoded [String] value.
+         * Wrap an anonymous [EntityId] class from its base32-encoded [String] value.
          */
         @JvmStatic
         fun fromStringAnonymous(string: String): EntityId = fromString<AnonymousEntityId>(string)

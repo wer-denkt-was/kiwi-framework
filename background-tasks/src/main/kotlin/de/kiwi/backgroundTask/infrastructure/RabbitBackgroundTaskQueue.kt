@@ -74,6 +74,9 @@ internal val MIN_BROKER_VERSION = KotlinVersion(4, 4)
  *   without re-queueing, and dead-lettered.
  *   With a [maximum length][TaskCategoryProps.maxQueueLength], a full queue rejects new launch messages
  *   (`x-overflow: reject-publish`), so enqueueing fails instead of dropping the oldest pending task.
+ *   As launch messages stay unacknowledged during the execution, the broker's delivery acknowledgement timeout
+ *   (`consumer_timeout`, 30 minutes by default) must be longer than the executions: Set it per category queue with
+ *   the [consumer timeout][TaskCategoryProps.consumerTimeout] (`x-consumer-timeout`) for long-running tasks.
  *   When a task failed and its handler requested a retry ([ExecutionOutcome.Retry]), its launch message is published
  *   to the task-launch queue again, as a delayed message ([DELIVERY_TIME_HEADER] set to the time the retry is due),
  *   *before* the original launch message is acknowledged. The broker delivers it to a worker once it is due.
@@ -320,6 +323,10 @@ class RabbitBackgroundTaskQueue(
         taskLaunchQueueListeners[worker] = workerListener
         workerListener.start()
     }
+
+    /** The broker re-queues the unacknowledged launch messages of an unregistered worker's consumers */
+    override val redeliversUnfinishedTasks: Boolean
+        get() = true
 
     override fun unregisterWorker(worker: BackgroundTaskWorker) {
         // Stopping the consumers closes their channels: The broker re-queues the launch messages of tasks still being
@@ -584,6 +591,9 @@ class RabbitBackgroundTaskQueue(
                         retryDelay = outcome.delay,
                         previousWorker = worker,
                     )
+                    // Dropped at the worker's shutdown, after its consumer has been stopped: The broker has re-queued
+                    // the message already, and redelivers it to another worker
+                    ExecutionOutcome.Drained -> return@whenComplete
                 }
 
                 // Confirm task completion to channel
@@ -808,6 +818,9 @@ private fun rabbitQueueArguments(category: TaskCategoryProps, rabbitConfig: Rabb
     category.maxQueueLength?.let { maxQueueLength ->
         put("x-max-length", maxQueueLength)
         put("x-overflow", "reject-publish")
+    }
+    category.consumerTimeout?.let { consumerTimeout ->
+        put("x-consumer-timeout", consumerTimeout.toMillis())
     }
 }
 

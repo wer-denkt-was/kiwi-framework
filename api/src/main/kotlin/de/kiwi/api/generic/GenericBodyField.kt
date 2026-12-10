@@ -307,7 +307,8 @@ private fun <T, M> ColumnField<*, T, M>.parseJsonValue(
         throw EntityFieldWriteNotAllowed(context.entityType, jsonKey)
     } catch (ex: ValidationFailed) {
         throw EntityFieldInvalid(context.entityType, jsonKey, ex.reason)
-    } catch (_: IllegalArgumentException) {
+    } catch (_: RuntimeException) {
+        // Any other failure parsing the client's value, e.g. a DateTimeParseException of an ISO date type
         throw EntityFieldInvalid(context.entityType, jsonKey, "invalid-value")
     }
 }

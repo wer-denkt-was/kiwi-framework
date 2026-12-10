@@ -71,9 +71,18 @@ class BackgroundTaskWorkerBean(
         executor = workerConfig.createExecutor()
     }
 
-    override fun shutdown(timeout: Duration) {
+    override fun shutdown(timeout: Duration, drainNotStarted: Boolean) {
         // Stop accepting new tasks, let submitted tasks finish
         executor.shutdown()
+
+        // The queue redelivers tasks not started yet to other workers: Drop them, so they aren't started here anymore
+        if (drainNotStarted) {
+            val drained = runningTasks.values.count { execution -> execution.drainNotStarted() }
+            if (drained > 0) {
+                log.info("BackgroundTaskWorker [{}]: {} task(s) not started yet left to other workers", workerName, drained)
+            }
+        }
+
         if (executor.awaitTermination(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
             return // Executor terminated successfully
         }
@@ -87,7 +96,7 @@ class BackgroundTaskWorkerBean(
             execution.requestAbort(TaskExecutionControl.AbortReason.Shutdown)
         }
         executor.shutdownNow().forEach { dropped ->
-            if (dropped is TaskExecution) {
+            if (dropped is TaskExecution && dropped.claimNotStarted()) {
                 // Fail the dropped task (before completing its execution, e.g. dead-lettering its message),
                 // so it can be resumed
                 reject(dropped.descriptor.taskHandle, BackgroundTaskQueue.TaskLaunchRejected("worker-shutdown"))

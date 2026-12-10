@@ -134,16 +134,24 @@ The machine ID (0-1023) is determined in the following order:
 2. The environment variable `KIWI_SNOWFLAKE_MACHINE_ID`, if set.
 3. Otherwise, a hash of the local hostname.
 
-If you run multiple application instances, e.g. in a cluster, you can assign each instance a distinct machine ID to
-rule out ID collisions between instances caused by hostname hash collisions.
+If you run multiple application instances, e.g. in a cluster, assign each instance a distinct machine ID (e.g. the
+ordinal of a Kubernetes StatefulSet pod): Hashes of different hostnames can be equal (with 10 instances, the chance is
+about 4%), and instances with the same machine ID generate duplicate IDs. A warning is logged at startup if the machine
+ID is derived from the hostname.
+
+The timestamps of the IDs never decrease: If the system clock steps back (e.g. an NTP correction), IDs continue at the
+last timestamp until the clock has caught up, so no ID is generated twice.
 
 When serialized as a string, Snowflake IDs are encoded as a base32 string.
 Base32 encoded IDs can contain the following characters:
 
 - Numeric characters (0-9).
 - Alphabetic characters (A-Z), case-insensitive, excluding the ambiguous letters `I`, `O`, `S` and `Z`.
-- When decoding, erroneous characters are treated as their respective similar number: I => 1, O => 0, S => 5, and
-  Z => 2.
+- When decoding, erroneous characters are treated as their respective similar number:
+    - I => 1
+    - O => 0
+    - S => 5
+    - Z => 2
 
 The source code for generating these Snowflake IDs can be found
 in [Snowflake.kt](../api/src/main/kotlin/de/kiwi/api/domain/Snowflake.kt)

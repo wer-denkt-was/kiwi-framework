@@ -31,20 +31,32 @@ data class KiwiStorageProperties(
         var validateBucket: ValidateBucketMode = ValidateBucketMode.Validate,
         var anonymizeFilename: AnonymizeFilename = AnonymizeFilename.None,
         var publicAccessHostname: String? = null,
-        var publicObjectMode: PublicObjectMode = PublicObjectMode.Acl,
+        var publicObjectMode: PublicObjectMode = PublicObjectMode.Bucket,
         var publicObjectBucketSuffix: String = "-public",
     ) {
         enum class AnonymizeFilename { None, Slugify, Anonymous }
         enum class ValidateBucketMode { None, Validate, AutoCreate }
         enum class ObjectUriType { Subdomain, PathPrefix }
-        enum class PublicObjectMode { Acl, Bucket }
+        /** How public files are made accessible */
+        enum class PublicObjectMode {
+            /**
+             * Public-read ACL of the object, in the same bucket as private files. Fails for AWS S3 buckets created
+             * since April 2023, as ACLs are disabled and public access is blocked by default.
+             */
+            @Deprecated("Object ACLs are disabled by default on AWS S3, use a separate public Bucket instead")
+            Acl,
+
+            /** Separate public bucket, named by the bucket with the [publicObjectBucketSuffix] */
+            Bucket,
+        }
 
         val publicAccessBucket: String
             get() = when (publicObjectMode) {
                 PublicObjectMode.Bucket -> (bucket + publicObjectBucketSuffix)
-                PublicObjectMode.Acl -> bucket
+                @Suppress("DEPRECATION") PublicObjectMode.Acl -> bucket
             }
 
+        @Suppress("DEPRECATION")
         val isPublicAclEnabled get() = publicObjectMode == PublicObjectMode.Acl
         val isPublicBucketEnabled get() = publicObjectMode == PublicObjectMode.Bucket
     }

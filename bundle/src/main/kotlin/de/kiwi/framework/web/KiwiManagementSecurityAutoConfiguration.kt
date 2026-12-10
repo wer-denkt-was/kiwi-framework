@@ -61,12 +61,9 @@ class KiwiManagementSecurityAutoConfiguration(private val props: KiwiFrameworkPr
         val passwordEncoder = managementPasswordEncoder(passwordEncoding)
 
         val username = config.managementUsername
-        val password = requireNotNull(config.managementPassword?.takeIf { it.isNotBlank() }) {
-            "Missing kiwi.web.management-security.management-password"
-        }
-        require(!passwordEncoder.upgradeEncoding(password)) {
-            "Password kiwi.web.management-security.management-password is not properly encoded"
-        }
+        val password = config.managementPassword?.takeIf { it.isNotBlank() }
+        requireNotNull(password) { "Missing kiwi.web.management-security.management-password" }
+        passwordEncoding.checkPassword(password)
 
         log.info("Kiwi ManagementSecurity enabled: Username \"$username\", ${passwordEncoding.name} encoded password")
 

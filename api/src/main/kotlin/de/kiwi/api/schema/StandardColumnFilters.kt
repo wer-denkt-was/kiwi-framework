@@ -4,6 +4,7 @@ import de.kiwi.api.application.service.EntityTypeProvider
 import jakarta.persistence.criteria.CriteriaBuilder
 import jakarta.persistence.criteria.Expression
 import jakarta.persistence.criteria.Predicate
+import org.springframework.core.convert.ConversionException
 import org.springframework.core.convert.ConversionService
 import org.springframework.data.jpa.repository.query.EscapeCharacter
 
@@ -240,15 +241,22 @@ class StandardColumnFilterConversion(
 
     private fun <T, M> convertDefault(input: Any, columnType: ColumnType<T, M>): T {
         // Default conversion: (input: Any) --[conversionService]-> (columnValue: M) --[parse]-> (attributeValue: T)
-        @Suppress("UNCHECKED_CAST")
-        val columnValue = conversionService.convert(input, columnType.valueType as Class<M & Any>)
-            ?: throw ColumnFilterConversion.ConversionFailed("null")
+        val columnValue = try {
+            @Suppress("UNCHECKED_CAST")
+            conversionService.convert(input, columnType.valueType as Class<M & Any>)
+        } catch (_: ConversionException) {
+            // The client's value can't be converted, e.g. "abc" into a number
+            throw ColumnFilterConversion.ConversionFailed("invalid-value")
+        } ?: throw ColumnFilterConversion.ConversionFailed("null")
 
         try {
             return columnType.parse(columnValue)
         } catch (ex: ColumnType.ParseNotSupported) {
             val reason = ex.message ?: "unknown"
             throw ColumnFilterConversion.ConversionFailed(reason)
+        } catch (_: RuntimeException) {
+            // Any other failure parsing the client's value, e.g. a DateTimeParseException of an ISO date type
+            throw ColumnFilterConversion.ConversionFailed("invalid-value")
         }
     }
 }

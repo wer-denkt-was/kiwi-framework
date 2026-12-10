@@ -232,6 +232,40 @@ class LocalFileStorageServiceTest {
         assertEquals(MediaType.TEXT_PLAIN, fileResource.contentType)
     }
 
+    @Test
+    fun uploadedFilenameWithReservedMetafilePrefixIsEscaped() {
+        val content = "Hello World".toByteArray(Charsets.UTF_8)
+        val reportUri = prepareUploadFile("report.pdf", content, publicAccess = false)
+        val (reportUuid, _) = prepareSplitFileUri(reportUri)
+
+        // A sibling named like the public-access metafile of the report doesn't make the report public
+        val result = localFileStorageService.uploadFileData(
+            FileStorageService.FileUpload(
+                filename = ".__public__.report.pdf",
+                contentType = "application/pdf",
+                resource = ByteArrayResource(content),
+                siblingFileUri = reportUri,
+                publicAccess = true,
+            ),
+        )
+        val (siblingUuid, siblingFilename) = prepareSplitFileUri(result.uri)
+        assertEquals(reportUuid, siblingUuid)
+        assertEquals("_.__public__.report.pdf", siblingFilename)
+        assertNull(localFileStorageService.accessFileResource(reportUuid, "report.pdf", signedToken = null))
+        assertNotNull(localFileStorageService.accessFileResource(siblingUuid, siblingFilename, signedToken = null))
+    }
+
+    @Test
+    fun pathsAndMetafilesAreDenied() {
+        val content = "Hello World".toByteArray(Charsets.UTF_8)
+        val publicFileUri = prepareUploadFile("test.txt", content, publicAccess = true)
+        val (uuid, _) = prepareSplitFileUri(publicFileUri)
+
+        listOf("..", ".", "../test.txt", "sub/test.txt", "..\\test.txt", ".__content-type__.test.txt", "").forEach {
+            assertNull(localFileStorageService.accessFileResource(uuid, it, signedToken = null), it)
+        }
+    }
+
     private fun prepareSplitFileUri(fileUri: URI): Pair<UUID, String> {
         val (_, _, _, uuidValue, filename) = fileUri.path.split('/')
         val uuid = UUID.fromString(uuidValue)

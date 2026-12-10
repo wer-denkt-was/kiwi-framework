@@ -12,9 +12,11 @@ const val mjmlJsLocation = "classpath:mjml/mjml.js"
 /**
  * Autoconfiguration of the MJML e-mail template renderer,
  * which is added to the Kiwi e-mail template rendering pipeline.
- * Can be disabled using `kiwi.mail.mjml.enabled=false`.
+ * Can be disabled using `kiwi.mail.mjml.enabled=false`, and is disabled with the e-mail service
+ * (`kiwi.mail.enabled=false`), so the JS engine isn't started.
  */
 @AutoConfiguration
+@ConditionalOnBooleanProperty("kiwi.mail.enabled", matchIfMissing = true)
 @ConditionalOnBooleanProperty("kiwi.mail.mjml.enabled", matchIfMissing = true)
 @EnableConfigurationProperties(MjmlMailProperties::class)
 class KiwiMjmlAutoConfiguration(
@@ -37,5 +39,6 @@ class KiwiMjmlAutoConfiguration(
         jsResource = resources.getResource(mjmlJsLocation),
         fonts = props.fonts.mapValues { (_, uri) -> uri.toString() },
         poolSize = props.poolSize,
+        compileTimeout = props.compileTimeout,
     )
 }

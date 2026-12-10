@@ -1,22 +1,25 @@
 package de.kiwi.api.domain
 
 import jakarta.persistence.Column
+import jakarta.persistence.Lob
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.Executable
 import kotlin.reflect.KProperty
 
 class ValidationTest {
     @Test
     fun isValidEmail() {
-        assertAll(testEmails.map { (email, expectedValid) ->
-            Executable {
-                val actual = Validation.validEmail.validate(email)
-                assertEquals(expectedValid, actual.isValid, email)
-            }
-        })
+        assertAll(
+            testEmails.map { (email, expectedValid) ->
+                Executable {
+                    val actual = Validation.validEmail.validate(email)
+                    assertEquals(expectedValid, actual.isValid, email)
+                }
+            },
+        )
     }
 
     private val stringShort = "A".repeat(25)
@@ -147,6 +150,17 @@ class ValidationTest {
     )
 
     @Test
+    fun columnDefinitionsAndLobDetermineMaxLength() {
+        val longText = "x".repeat(2000)
+        val mediumText = "x".repeat(1000)
+        assertEquals(Validation.valid(longText), TestProps::lob.validateColumn().validate(longText))
+        assertEquals(Validation.valid(longText), TestProps::textNotNull.validateColumn().validate(longText))
+        assertEquals(Validation.valid(longText), TestProps::unknownDefinition.validateColumn().validate(longText))
+        assertEquals(Validation.valid(mediumText), TestProps::varchar1000.validateColumn().validate(mediumText))
+        assertEquals(Validation.invalid<String>("too-long"), TestProps::varchar1000.validateColumn().validate(longText))
+    }
+
+    @Test
     fun invokeFailureReferencesAssociatedProperty() {
         // Regression: interface delegation forwarded `invoke` to the delegate, losing the associated property
         val failure = assertThrows<ValidationFailed> { TestProps::string64.validateColumn()(stringLong) }
@@ -196,6 +210,19 @@ private object TestProps {
     @Column(columnDefinition = "TEXT", nullable = false)
     lateinit var text: String
 
+    @Lob
+    @Column(nullable = false)
+    lateinit var lob: String
+
+    @Column(columnDefinition = "TEXT NOT NULL", nullable = false)
+    lateinit var textNotNull: String
+
+    @Column(columnDefinition = "varchar(1000)", nullable = false)
+    lateinit var varchar1000: String
+
+    @Column(columnDefinition = "citext", nullable = false)
+    lateinit var unknownDefinition: String
+
     @Column(columnDefinition = "TEXT", nullable = true)
     var nullableText: String? = null
 }
@@ -211,7 +238,6 @@ private val testEmails = mapOf(
     """firstname+lastname@example.com""" to true,
     """email@123.123.123.123""" to true,
     """email@[123.123.123.123]""" to true,
-    """email@example.com""" to true,
     """1234567890@example.com""" to true,
     """email@example-one.com""" to true,
     """_______@example.com""" to true,

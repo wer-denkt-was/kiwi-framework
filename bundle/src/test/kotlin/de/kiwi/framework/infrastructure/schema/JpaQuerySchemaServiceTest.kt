@@ -1,6 +1,5 @@
 package de.kiwi.framework.infrastructure.schema
 
-import tools.jackson.module.kotlin.jacksonObjectMapper
 import de.kiwi.api.application.service.UserDescriptorProvider
 import de.kiwi.api.domain.BaseEntity_
 import de.kiwi.api.domain.DomainException
@@ -11,28 +10,32 @@ import de.kiwi.api.util.reusableJoin
 import de.kiwi.framework.SpringBootApplicationWithoutKiwi
 import de.kiwi.framework.infrastructure.generic.*
 import jakarta.persistence.EntityManager
-import jakarta.persistence.criteria.JoinType
 import jakarta.persistence.PersistenceContext
+import jakarta.persistence.criteria.JoinType
 import org.junit.jupiter.api.*
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.Executable
 import org.skyscreamer.jsonassert.JSONAssert
 import org.skyscreamer.jsonassert.JSONCompareMode
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
-import org.springframework.boot.persistence.autoconfigure.EntityScan
-import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest
+import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration
+import org.springframework.boot.persistence.autoconfigure.EntityScan
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ComponentScan
 import org.springframework.context.annotation.Import
 import org.springframework.context.support.ConversionServiceFactoryBean
+import org.springframework.dao.IncorrectResultSizeDataAccessException
 import org.springframework.data.domain.Pageable
 import org.springframework.data.domain.Sort
 import org.springframework.data.jpa.domain.Specification
 import org.springframework.data.jpa.repository.query.QueryUtils
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import kotlin.reflect.KClass
 
 @DataJpaTest(
@@ -106,6 +109,16 @@ class JpaQuerySchemaServiceTest {
                 assertJsonCompatible(expectedResult, actualResult)
             }
         })
+    }
+
+    @Test
+    fun findOneFailsIfSeveralEntitiesMatch() {
+        val allAuthors = Specification<Author> { _, _, builder -> builder.conjunction() }
+        assertThrows<IncorrectResultSizeDataAccessException> {
+            querySchemaService.findOne(AuthorFieldsets.default, allAuthors)
+        }
+        val noAuthor = Specification<Author> { _, _, builder -> builder.disjunction() }
+        assertNull(querySchemaService.findOne(AuthorFieldsets.default, noAuthor))
     }
 
     @Test

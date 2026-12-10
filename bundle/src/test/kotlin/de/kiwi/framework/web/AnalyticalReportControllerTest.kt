@@ -211,9 +211,27 @@ class AnalyticalReportControllerTest {
                           "headers": ["firstPublishedYear", "publisherName", "total", "books", "magazines"],
                           "body": [
                             [2024, "First Publisher", 3, 2, 1]
-                          ]
+                          ],
+                          "truncated": false
                         }
                     """.trimIndent()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun malformedSliceIsRejected() {
+        mvc.get("/publication/_report") {
+            queryParam("_dimensions", "publisherCountry")
+            queryParam("_metrics", "total")
+            queryParam("publisherCountry", "Germany") // not a JSON slice
+        }.andExpect {
+            status { isBadRequest() }
+            content {
+                json(
+                    compareMode = JsonCompareMode.LENIENT,
+                    jsonContent = """{"message": "invalid-report-slice", "arguments": {"dimension": "publisherCountry"}}""",
                 )
             }
         }

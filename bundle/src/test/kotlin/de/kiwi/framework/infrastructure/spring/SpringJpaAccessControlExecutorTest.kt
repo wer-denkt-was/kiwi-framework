@@ -6,6 +6,7 @@ import de.kiwi.api.domain.*
 import de.kiwi.api.util.flushAndClear
 import de.kiwi.api.util.predicate
 import jakarta.persistence.EntityManager
+import jakarta.persistence.criteria.JoinType
 import org.hamcrest.MatcherAssert.assertThat
 import org.hamcrest.Matchers.*
 import org.hibernate.Hibernate
@@ -404,6 +405,53 @@ class SpringJpaAccessControlExecutorTest {
             document2a = ExecutorTestDocument(EntityId.generate(), folder = folder2, name = "2a")
             documentRepository.saveAll(listOf(document1a, document1b, document1c, document2a))
             entityManager.flushAndClear()
+        }
+
+        @Test
+        fun `doesn't reuse a caller join with an on condition in a cross-correlated join`() {
+            entityManager.persist(ExecutorTestAccount(owner1.userId))
+            entityManager.persist(ExecutorTestAccount(owner2.userId))
+            entityManager.flushAndClear()
+
+            // The caller joins the folder with an `on` condition: documents of other folders join to a null folder
+            val joiningFolderF1 = Specification<ExecutorTestDocument> { root, _, builder ->
+                val folder = root.join(ExecutorTestDocument_.folder, JoinType.LEFT)
+                folder.on(builder.equal(folder[ExecutorTestFolder_.name], "f1"))
+                null
+            }
+            val inFolderF2 = Specification<ExecutorTestDocument> { root, _, builder ->
+                val folder = root.join(ExecutorTestDocument_.folder, JoinType.LEFT)
+                folder.on(builder.equal(folder[ExecutorTestFolder_.name], "f2"))
+                null
+            }
+
+            assertThat(
+                documentRepository.findAllAuthorized(ownedOrUnfiledDocumentAccess, owner1),
+                containsInAnyOrder(document1a, document1b, document1c),
+            )
+            assertThat(
+                documentRepository.findAllAuthorized(joiningFolderF1, ownedOrUnfiledDocumentAccess, owner1),
+                containsInAnyOrder(document1a, document1b, document1c),
+            )
+            assertThat(
+                documentRepository.findAllAuthorized(inFolderF2, ownedOrUnfiledDocumentAccess, owner1),
+                containsInAnyOrder(document1a, document1b, document1c),
+            )
+            assertThat(documentRepository.countAuthorized(joiningFolderF1, ownedOrUnfiledDocumentAccess, owner2), equalTo(1L))
+        }
+
+        @Test
+        fun `reuses a caller join without on condition in a cross-correlated join`() {
+            entityManager.persist(ExecutorTestAccount(owner1.userId))
+            entityManager.flushAndClear()
+
+            val folderNamedF1 = Specification<ExecutorTestDocument> { root, _, builder ->
+                builder.equal(root.join(ExecutorTestDocument_.folder, JoinType.LEFT)[ExecutorTestFolder_.name], "f1")
+            }
+            assertThat(
+                documentRepository.findAllAuthorized(folderNamedF1, ownedOrUnfiledDocumentAccess, owner1),
+                containsInAnyOrder(document1a, document1b, document1c),
+            )
         }
 
         @Test

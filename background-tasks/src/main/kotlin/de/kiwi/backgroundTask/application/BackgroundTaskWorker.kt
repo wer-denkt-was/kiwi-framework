@@ -73,8 +73,13 @@ interface BackgroundTaskWorker : Closeable {
      * Gracefully shut down this worker, after it has been [unregistered][BackgroundTaskQueue.unregisterWorker]:
      * Stop accepting new tasks, and wait up to [timeout] for the submitted tasks to finish. Tasks still running
      * afterward are aborted, i.e. interrupted and marked as failed (so they can be resumed).
+     *
+     * If [drainNotStarted] is set, because the queue redelivers the tasks of an unregistered worker which haven't
+     * been finished (see [BackgroundTaskQueue.redeliversUnfinishedTasks]), submitted tasks that haven't been started
+     * yet are dropped right away, completing with [ExecutionOutcome.Drained]: They are neither started nor rejected,
+     * so other workers execute them. Otherwise, they are started within the [timeout], or rejected afterward.
      */
-    fun shutdown(timeout: Duration)
+    fun shutdown(timeout: Duration, drainNotStarted: Boolean = false)
 
     /**
      * Outcome of a task execution, completing the [future][CompletableFuture] returned by [submit]
@@ -92,5 +97,12 @@ interface BackgroundTaskWorker : Closeable {
          * @property delay Minimum delay before the task is delivered again
          */
         data class Retry(val delay: Duration) : ExecutionOutcome
+
+        /**
+         * The task has been dropped by the worker before it started, when it was shut down: The queue redelivers the
+         * task to another worker, so it must neither acknowledge nor reject it
+         * (see [BackgroundTaskWorker.shutdown] with `drainNotStarted`)
+         */
+        data object Drained : ExecutionOutcome
     }
 }

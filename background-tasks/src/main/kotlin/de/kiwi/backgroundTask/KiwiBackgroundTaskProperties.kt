@@ -204,5 +204,16 @@ data class KiwiBackgroundTaskProperties(
          * enabled (`spring.rabbitmq.publisher-confirm-type=correlated`).
          */
         var maxQueueLength: Int? = null,
-    )
+        /**
+         * Delivery acknowledgement timeout of the category's queue (`x-consumer-timeout`), the broker's default
+         * (`consumer_timeout`, 30 minutes by default) if not set. Launch messages are acknowledged when the task
+         * execution has finished, so set it longer than the longest expected execution of a task of the category:
+         * Otherwise, the broker closes the worker's channel and redelivers its unacknowledged launch messages.
+         */
+        var consumerTimeout: Duration? = null,
+    ) {
+        init {
+            require(consumerTimeout?.let { it.isPositive } ?: true) { "consumer-timeout must be positive" }
+        }
+    }
 }

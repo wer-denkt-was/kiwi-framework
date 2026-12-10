@@ -11,13 +11,15 @@ dependencies {
     // Spring Boot Dependencies
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-jackson")
-    implementation("org.springframework.boot:spring-boot-starter-mail")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("com.samskivert:jmustache")
 
     // Optional Dependencies
     compileOnly("org.springframework.boot:spring-boot-starter-actuator")
+
+    // (Optional) JavaMail for sending e-mails, provided by the application (spring-boot-starter-mail)
+    compileOnly("org.springframework.boot:spring-boot-starter-mail")
 
     // (Optional) Spring Security web integration, the Spring Security core is provided by the API module
     compileOnly("org.springframework.security:spring-security-web")
@@ -34,6 +36,7 @@ dependencies {
     // Testing
     testImplementation(project(":mjml"))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-mail")
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator")

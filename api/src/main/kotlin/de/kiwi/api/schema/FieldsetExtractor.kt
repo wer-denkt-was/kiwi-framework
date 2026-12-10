@@ -2,6 +2,11 @@ package de.kiwi.api.schema
 
 import de.kiwi.api.domain.UserDescriptor
 
+/**
+ * Extracts the values of an [EntityFieldset] from an entity in memory. Fields denied by field access control are
+ * included like the query engine returns them: `null` for columns, to-one relations and subtypes, an empty list for
+ * to-many relations. So the JSON shapes of extracted details (e.g. audit-log details) and query results are the same.
+ */
 internal class EntityFieldsetExtractor<E : Any, N>(
     private val fieldset: EntityFieldset<E>,
     private val serializer: FieldsetSerializer<N>,
@@ -30,9 +35,11 @@ internal class EntityFieldsetExtractor<E : Any, N>(
         user: UserDescriptor?,
     ) {
         fieldset.columns.forEach { column ->
-            if (column.checkFieldAccess(context, user)) {
-                set(column.fieldName, column.readFromEntity(entity))
-            }
+            val fieldValue = if (column.checkFieldAccess(context, user)) {
+                column.readFromEntity(entity)
+            } else null
+
+            set(column.fieldName, fieldValue)
         }
     }
 
@@ -45,11 +52,12 @@ internal class EntityFieldsetExtractor<E : Any, N>(
         fieldset.subtypes.forEach { (subtype, subFieldset) ->
             subFieldset as Fieldset<Any>
 
-            if (subtype.checkFieldAccess(context, user)) {
+            val fieldValue = if (subtype.checkFieldAccess(context, user)) {
                 val subtypeEntity = subtype.tryCast(entity)
-                val value = subtypeEntity?.let { subFieldset.extract(it, user) }
-                set(subtype.fieldName, value)
-            }
+                subtypeEntity?.let { subFieldset.extract(it, user) }
+            } else null
+
+            set(subtype.fieldName, fieldValue)
         }
     }
 
@@ -62,11 +70,12 @@ internal class EntityFieldsetExtractor<E : Any, N>(
         fieldset.toOne.forEach { (toOne, refFieldset) ->
             refFieldset as Fieldset<Any>
 
-            if (toOne.checkFieldAccess(context, user)) {
+            val fieldValue = if (toOne.checkFieldAccess(context, user)) {
                 val target = toOne.attribute.get(entity)
-                val value = target?.let { refFieldset.extract(it, user) }
-                set(toOne.fieldName, value)
-            }
+                target?.let { refFieldset.extract(it, user) }
+            } else null
+
+            set(toOne.fieldName, fieldValue)
         }
     }
 
@@ -79,19 +88,18 @@ internal class EntityFieldsetExtractor<E : Any, N>(
         fieldset.toMany.forEach { (toMany, refFieldset) ->
             refFieldset as Fieldset<Any>
 
-            if (toMany.checkFieldAccess(context, user)) {
+            val fieldValueList = if (toMany.checkFieldAccess(context, user)) {
                 val targets = toMany.attribute.get(entity)
-                val values = targets.let { items ->
-                    val capacity = items.size
-                    serializer.serializeList(capacity = capacity) {
-                        items.forEach { item: Any? ->
-                            val value = item?.let { refFieldset.extract(it, user) }
-                            add(value)
-                        }
+                serializer.serializeList(capacity = targets.size) {
+                    targets.forEach { item: Any? ->
+                        add(item?.let { refFieldset.extract(it, user) })
                     }
                 }
-                set(toMany.fieldName, values)
+            } else {
+                serializer.serializeList(capacity = 0) { }
             }
+
+            set(toMany.fieldName, fieldValueList)
         }
     }
 
@@ -106,19 +114,20 @@ internal class EntityFieldsetExtractor<E : Any, N>(
             keyFieldset as Fieldset<Any>
             valueFieldset as Fieldset<Any>
 
-            if (toManyMap.checkFieldAccess(context, user)) {
+            val fieldValuePairs = if (toManyMap.checkFieldAccess(context, user)) {
                 val targets = toManyMap.attribute.get(entity)
-                val capacity = targets.size
-                val values = serializer.serializeList(capacity = capacity) {
+                serializer.serializeList(capacity = targets.size) {
                     targets.forEach { (keyItem, valueItem) ->
                         val key = keyItem?.let { keyFieldset.extract(it, user) }
                         val value = valueItem?.let { valueFieldset.extract(it, user) }
-                        val pair = serializer.serializePair(key, value)
-                        add(pair)
+                        add(serializer.serializePair(key, value))
                     }
                 }
-                set(toManyMap.fieldName, values)
+            } else {
+                serializer.serializeList(capacity = 0) { }
             }
+
+            set(toManyMap.fieldName, fieldValuePairs)
         }
     }
 

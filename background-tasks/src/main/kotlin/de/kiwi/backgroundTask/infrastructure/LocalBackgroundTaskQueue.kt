@@ -64,7 +64,8 @@ class LocalBackgroundTaskQueue : BackgroundTaskQueue, DisposableBean {
             // Release the assignment before scheduling a retry, which may be assigned to the same worker
             unassignTaskWorker(taskHandle, selectedWorker)
             when (outcome) {
-                null, ExecutionOutcome.Executed -> Unit // done
+                // Drained only if the worker is shut down draining, which the local queue doesn't request
+                null, ExecutionOutcome.Executed, ExecutionOutcome.Drained -> Unit // done
                 is ExecutionOutcome.Retry -> scheduleRetry(
                     task = descriptor,
                     user = user,
