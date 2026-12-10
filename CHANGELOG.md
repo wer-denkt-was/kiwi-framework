@@ -8,7 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 minor releases may contain breaking changes (marked **Breaking** below, see the migration guides in `docs/`), and
 patch releases may add features.
 
-## [Unreleased]
+## [1.5.2] - 2026-12-10
+
+Release includes security fixes, bugfixes, and smaller features and improvements.
+Some breaking changes are present for applications on 1.5.1, see the documentation, chapter "Migrating to Kiwi 1.5",
+section "Upgrading to Kiwi 1.5.2".
 
 ### Added
 
@@ -100,6 +104,8 @@ patch releases may add features.
   content with the `DataUri` provider.
 - A Snowflake machine ID derived from the hostname is logged as a warning: several instances may get the same machine
   ID, and generate duplicate IDs. Set a machine ID per instance, see the appendix.
+- Dependencies: Spring Boot 4.1.3 (from 4.1.1), SpringDoc OpenAPI 3.2.0 (from 3.1.1) and GraalVM JavaScript 25.6.5.1
+  (from 25.0.1, `kiwi-mjml` uses the GraalVM Polyglot API directly). Build: Gradle 9.9.3, Dokka 2.3.0.
 - Build: commits after a release (candidate) tag are versioned as snapshots (e.g. `1.5.1-44-SNAPSHOT`); publishing
   fails for unresolved versions, Maven Central bundles require a release version and signing keys.
 
@@ -325,7 +331,8 @@ First open-source release of the Kiwi Framework, licensed under the EUPL.
 - Partial user guide in `docs/`
 - Demo applications `todo-app` and `access-control-tests`.
 
-[unreleased]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.5.1...HEAD
+[unreleased]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.5.2...HEAD
+[1.5.2]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.5.1...release/1.5.2
 [1.5.1]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.5.0...release/1.5.1
 [1.5.0]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.4.1...release/1.5.0
 [1.4.1]: https://github.com/wer-denkt-was/kiwi-framework/compare/release/1.4.0...release/1.4.1

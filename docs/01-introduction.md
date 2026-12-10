@@ -255,7 +255,7 @@ repositories {
 
 dependencies {
     // (3) Choose a Kiwi Server version; this can also be a property in gradle.properties
-    val kiwiVersion = "1.5.1"
+    val kiwiVersion = "1.5.2"
 
     // (4) Add Kiwi artifacts as dependencies
     // API Module: Required in *every* application module, provides the Kiwi interfaces

@@ -52,13 +52,12 @@ gitVersioning.apply {
 // Normalize the version from the Git refs, see normalizeGitVersion
 version = normalizeGitVersion(version.toString())
 
-private val versionDistanceRegex = """^(?<base>.+)-(?<distance>\d+)(?<snapshot>-SNAPSHOT)?$""".toRegex()
-
 fun normalizeGitVersion(gitVersion: String): String {
     if ("-HEAD-" in gitVersion) {
         return gitVersion
     }
 
+    val versionDistanceRegex = """^(?<base>.+)-(?<distance>\d+)(?<snapshot>-SNAPSHOT)?$""".toRegex()
     val match = versionDistanceRegex.matchEntire(gitVersion) ?: return gitVersion
     val base = match.groups["base"]!!.value
     val distance = match.groups["distance"]!!.value.toInt()
